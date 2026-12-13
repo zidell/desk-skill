@@ -528,6 +528,21 @@ def inside(pt, b, pad=1):
     return b[0] - pad <= pt[0] <= b[0] + b[2] + pad and b[1] - pad <= pt[1] <= b[1] + b[3] + pad
 
 
+def label_key(s):
+    return re.sub(r"[\W_]+", "", s.lower())
+
+
+def label_similarity(name, text):
+    """How well OCR'd text matches a control's accessible name (OCR may garble a glyph or an icon)."""
+    import difflib
+    a, b = label_key(name), label_key(text)
+    if len(a) < 2 or len(b) < 2:
+        return 0.0
+    if a in b or b in a:
+        return min(len(a), len(b)) / max(len(a), len(b)) if min(len(a), len(b)) >= 2 else 0.0
+    return difflib.SequenceMatcher(None, a, b).ratio()
+
+
 def parse_box(s):
     import math
     box = [float(v) for v in s.split(",")]
@@ -606,6 +621,29 @@ def fuse(ocr_path, ax_path, det_path):
             e["name"] = o["text"]
         if area(e["box"]) <= 6 * max(area(o["box"]), 1) or o["text"] in e["name"]:
             o["used"] = True
+            e["src"].add("O")
+
+    # 2b. A named control whose frame holds none of its own text, while that text sits just outside it,
+    #     was mapped off its pixels (Wayland Chrome link 19px above its label, 2026-12-14). The visible
+    #     text is the evidence, so the entry takes the text's frame and is clicked where it is drawn.
+    for e in elements:
+        if "O" in e["src"] or not e["name"] or not label_key(e["name"]):
+            continue
+        pad = max(e["box"][3], 16)
+        near = [e["box"][0] - pad, e["box"][1] - pad, e["box"][2] + 2 * pad, e["box"][3] + 2 * pad]
+        best = None
+        for o in ocr:
+            if o["used"] or not inside(center(o["box"]), near, 0) or area(o["box"]) > 4 * area(e["box"]):
+                continue
+            if any(x is not e and inside(center(o["box"]), x["box"]) for x in elements):
+                continue
+            score = label_similarity(e["name"], o["text"])
+            if score >= 0.6 and (best is None or score > best[0]):
+                best = (score, o)
+        if best:
+            o = best[1]
+            o["used"] = True
+            e["box"] = list(o["box"])
             e["src"].add("O")
 
     # 3. Detector boxes: confirm a control, mark a text as clickable, or add what the other two missed.

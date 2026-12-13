@@ -59,17 +59,18 @@ class Guard : public QObject, public InputEventFilter {
     void stop(){if(!armed)return;write("stopped","physical ESC or safety stop\n");armed=false;release();}
     QJsonObject window() const {
         auto w=workspace()->activeWindow();if(!w)return {};
-        const auto g=w->frameGeometry(),c=w->clientGeometry();
+        // bufferBox includes client-side shadows; Chrome's top-level accessible spans it on Wayland.
+        const auto g=w->frameGeometry(),c=w->clientGeometry(),b=w->bufferGeometry();
         QJsonArray popups;
         for(auto popup:workspace()->stackingOrder())if(popup!=w && popup->isShown() && popup->pid()==w->pid()){
             bool family=false;auto parent=popup->transientFor();
             for(int i=0;parent&&i<16;++i,parent=parent->transientFor())if(parent==w){family=true;break;}
-            if(family){const auto p=popup->frameGeometry(),pc=popup->clientGeometry();
-                popups.append(QJsonObject{{"id",popup->internalId().toString()},{"box",QJsonArray{p.x(),p.y(),p.width(),p.height()}},{"clientBox",QJsonArray{pc.x(),pc.y(),pc.width(),pc.height()}}});}
+            if(family){const auto p=popup->frameGeometry(),pc=popup->clientGeometry(),pb=popup->bufferGeometry();
+                popups.append(QJsonObject{{"id",popup->internalId().toString()},{"box",QJsonArray{p.x(),p.y(),p.width(),p.height()}},{"clientBox",QJsonArray{pc.x(),pc.y(),pc.width(),pc.height()}},{"bufferBox",QJsonArray{pb.x(),pb.y(),pb.width(),pb.height()}}});}
         }
         return {{"id",w->internalId().toString()},{"pid",int(w->pid())},{"app",w->resourceClass()},
           {"title",w->caption()},{"box",QJsonArray{g.x(),g.y(),g.width(),g.height()}},
-          {"clientBox",QJsonArray{c.x(),c.y(),c.width(),c.height()}},{"popups",popups}};
+          {"clientBox",QJsonArray{c.x(),c.y(),c.width(),c.height()}},{"bufferBox",QJsonArray{b.x(),b.y(),b.width(),b.height()}},{"popups",popups}};
     }
     bool allowed(const QString &expected,const QString &generation){
         if(!live()||locked()||QFile::exists(state+"/stopped"))return false;

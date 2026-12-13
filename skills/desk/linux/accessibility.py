@@ -3,6 +3,35 @@ import json
 import sys
 
 
+# Wayland toolkits report window-relative extents. The top-level accessible is matched to one of
+# KWin's rectangles; Chrome's spans the shadowed buffer, so fitting it to the frame squeezed every
+# control toward the centre (~2.5%, 19px at the bottom of a 1100px window, 2026-12-14).
+# Only a rectangle with the same aspect ratio within ASPECT_TOLERANCE is trusted.
+ASPECT_TOLERANCE = 0.004
+
+
+def root_transform(rect, natives):
+    """rect: (x, y, w, h) of the top-level accessible. natives: KWin window dicts.
+    Returns ((ox, oy, sx, sy), visible_box) or None when no rectangle matches."""
+    x, y, w, h = rect
+    if min(w, h) <= 0:
+        return None
+    best = None
+    for win in natives:
+        visible = win["box"]
+        for key in ("bufferBox", "clientBox", "box"):
+            b = win.get(key)
+            if not b or min(b[2], b[3]) <= 0:
+                continue
+            sx, sy = b[2] / w, b[3] / h
+            if not (.25 <= sx <= 4 and .25 <= sy <= 4):
+                continue
+            mismatch = abs(sx - sy) / max(sx, sy)
+            if mismatch <= ASPECT_TOLERANCE and (best is None or mismatch < best[0]):
+                best = (mismatch, (b[0] - x * sx, b[1] - y * sy, sx, sy), visible)
+    return None if best is None else (best[1], best[2])
+
+
 def collect(window):
     import gi
     gi.require_version("Atspi", "2.0")
@@ -43,14 +72,12 @@ def collect(window):
                 rect=root.get_component_iface().get_extents(Atspi.CoordType.SCREEN)
                 if min(rect.width,rect.height)<=0:continue
                 native=window.get("popups",[]) if "menu" in root.get_role_name().lower() else [window]
-                candidates=[b for w in native for b in (w.get("clientBox",w["box"]),w["box"])]
-                if not candidates:continue
-                target=min(candidates,key=lambda b:abs(b[2]/rect.width-b[3]/rect.height))
-                sx,sy=target[2]/rect.width,target[3]/rect.height
-                if not (.25<=sx<=4 and .25<=sy<=4 and abs(sx-sy)<.02):
+                if not native:continue
+                mapped=root_transform((rect.x,rect.y,rect.width,rect.height),native)
+                if mapped is None:
                     warnings.append("접근성 창의 좌표 배율을 검증하지 못해 OCR만 사용합니다");continue
-                transform=(target[0]-rect.x*sx,target[1]-rect.y*sy,sx,sy)
-                pending.append((root,0,transform,target))
+                transform,visible_box=mapped
+                pending.append((root,0,transform,visible_box))
             except Exception: warnings.append("접근성 최상위 창의 좌표를 확인하지 못했습니다")
         count=0
         while pending and count<2500:
