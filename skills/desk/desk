@@ -793,12 +793,18 @@ see() {
 # Input delivery only; the final action in a batch reports the screen through look().
 # Never OCR individual words between already-decided actions.
 typed() {
-    local mode=paste
-    [ "$1" = "--keys" ] && { mode=keys; shift; }
+    local mode=paste force=0
+    while [ "$1" = "--keys" ] || [ "$1" = "--force" ]; do
+        [ "$1" = "--keys" ] && mode=keys || force=1; shift
+    done
     local text="$1"
     guard_keys || return 1
     focus_still || return 6
-    local field; field=$("$BIN" focused | cut -f3)
+    local focused field; focused=$("$BIN" focused); field=$(printf '%s' "$focused" | cut -f3)
+    # Typing goes to whatever has focus. Refuse a known non-input (shortcut pages turn letters into commands).
+    if [ "$force" = 0 ] && [ -n "$focused" ]; then
+        python3 -I "$DIR/desk-click.py" type-focus "$STATE" "$(printf '%s' "$focused" | cut -f1)" || return 1
+    fi
     [ -n "$field" ] && printf '%s\ttarget\t\n' "$field" | focus target "입력: $text" 3
     if [ "$mode" = keys ]; then "$BIN" typekeys "$text"; else "$BIN" type "$text"; fi
 }

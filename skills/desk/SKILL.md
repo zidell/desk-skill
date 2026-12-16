@@ -202,13 +202,13 @@ Mac MLX와 Windows PyTorch 모델의 품질·언어 범위는 별개다.
 - 드래그·스크롤: `drag X Y X2 Y2`, `scroll X Y down 5`
   KDE Wayland의 두 손가락 스크롤·경계 페이지 이동 검증은 `touch-scroll X Y left|right|up|down DELTA [MS]`를 쓴다. 휠 스크롤과 구분하며 DELTA는 축 입력 단위다.
 - 호버 등 이동 자체가 목적일 때만: `move X Y` (클릭의 사전 단계로 사용하지 않음)
-- 입력: `key primary+l`, `type '텍스트'`, `type --keys 'ASCII'`. macOS의 단일 키 길게 누르기: `key f 1000`(15~2000ms). 중지·사용자 개입·앱 변경 때도 keyup을 보내고 취소한다.
+- 입력: `key primary+l`, `type '텍스트'`, `type --keys 'ASCII'`. `type`은 접근성으로 본 키보드 포커스가 입력칸이 아니면(버튼·링크·웹 페이지 본문 등) 키를 보내지 않고 종료 코드 1로 거부한다. 접근성이 입력칸을 알리지 않는 앱만 그림으로 커서를 확인한 뒤 `type --force`를 쓴다. macOS의 단일 키 길게 누르기: `key f 1000`(15~2000ms). 중지·사용자 개입·앱 변경 때도 keyup을 보내고 취소한다.
 - macOS의 승인된 테스트 계정 자동 입력: `type --private-ascii-stdin`에 파일에서 읽은 값을 파이프로 전달한다. 값은 명령 인수·기록·패널·클립보드에 넣지 않는다. 영문 키보드의 ASCII 입력칸 전용이며 개인 인증 handoff를 대체하지 않는다. 상세는 [macOS 문서](docs/macos.md).
 - Windows 행동 묶음: `sequence '[{"kind":"click","args":[100,200]},{"kind":"type","text":"검색어"},{"kind":"key","args":["return"]}]'`
 - 앱: `open 앱이름|URL|파일`; Windows 추가: `windows`, `open --hwnd 번호`
 - 세션: `begin '요청'`, `say '설명'`, `handoff '안내' [초]`, `stop`, `status`, `end`, `doctor`
 
-입력칸은 먼저 클릭하고 입력 후 보이는 결과를 확인한다. OCR은 숫자·고유명사를 틀릴 수 있다.
+입력칸은 먼저 클릭하고, 클릭 결과 화면에서 커서가 그 칸에 들어갔는지 본 뒤 입력한다(한 글자 단축키가 있는 Gmail 같은 페이지에서 포커스 없이 친 글자는 명령이 된다). 입력 후 보이는 결과를 확인한다. OCR은 숫자·고유명사를 틀릴 수 있다.
 Mac 파일 선택창의 ⌘⇧G 시트는 `esc`로 닫는다. 웹은 앱 앞으로 → `key primary+l` → 주소 입력 → `key return` → `wait-for`.
 
 종료 코드: 1=없음·모호함·안전한 입력 거부, 2=환경·인자 오류, 3=사용자 중지,

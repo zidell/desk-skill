@@ -49,6 +49,7 @@ def collect(window):
     desktop = Atspi.get_desktop(0)
     desktop.clear_cache_single()
     result, warnings = [], []
+    focus = None
     apps = [desktop.get_child_at_index(i) for i in range(desktop.get_child_count())]
     for app in apps:
         if app.get_process_id() != window["pid"]:
@@ -87,6 +88,8 @@ def collect(window):
                 states=node.get_state_set()
                 if states.contains(Atspi.StateType.DEFUNCT):continue
                 visible=states.contains(Atspi.StateType.SHOWING) and states.contains(Atspi.StateType.VISIBLE)
+                if visible and focus is None and states.contains(Atspi.StateType.FOCUSED):
+                    focus={"role":node.get_role_name().lower(),"editable":states.contains(Atspi.StateType.EDITABLE)}
                 if visible:
                     role=node.get_role_name().lower(); mapped=roles.get(role)
                     if role=="text" and states.contains(Atspi.StateType.EDITABLE):mapped="AXTextField"
@@ -113,7 +116,7 @@ def collect(window):
             except Exception as error:
                 if not warnings:warnings.append("접근성 일부 읽기 실패: "+type(error).__name__)
         if pending:warnings.append("접근성 조회 한도에 도달해 일부 컨트롤이 빠졌습니다")
-    return {"bindings":result,"warnings":warnings}
+    return {"bindings":result,"warnings":warnings,"focus":focus}
 
 
 def response(window):

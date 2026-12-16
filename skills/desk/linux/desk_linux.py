@@ -316,6 +316,7 @@ class Session:
             result=self.accessibility_worker.request(window,self.pump,timeout=5)
         except (OSError,EOFError,TimeoutError,ValueError):
             result={"bindings":[],"warnings":["접근성 도구 응답 실패: 화면 픽셀·OCR만 사용합니다"]}
+        self.last_focus=result.get("focus")
         self.warnings.extend(result["warnings"])
         self.warnings=list(dict.fromkeys(self.warnings))[-32:]
         return result["bindings"]
@@ -631,9 +632,16 @@ class Session:
             if len(args)!=1:raise DeskError(2,"desk key [--repeat 1..5] COMBO")
             return self.after(self.key(args[0],repeat=repeat),refresh_focus=not(self.quiet and repeat>1 and args[0].lower() in ("ctrl","control","primary")))
         if command=="type":
-            if len(args)!=1:raise DeskError(2,"Linux type은 클립보드 입력을 사용합니다: desk type '텍스트'")
+            force=args[:1]==["--force"]
+            if force:args=args[1:]
+            if len(args)!=1:raise DeskError(2,"Linux type은 클립보드 입력을 사용합니다: desk type [--force] '텍스트'")
             if self.expected is None:raise DeskError(6,"desk see/shot으로 입력할 창을 먼저 확인하세요")
             self.idle();window=self.current(self.expected) if self.expected else self.current()
+            if not force:
+                # Typing goes to whatever has focus. Refuse a known non-input; shortcut pages turn letters into commands.
+                self.last_focus=None;self.accessibility(window);focus=self.last_focus
+                if focus and CLICK.typing_focus(focus["role"],focus["editable"])=="refuse":
+                    raise DeskError(1,CLICK.TYPING_REFUSED.format(role=focus["role"]))
             # Keep the offered selection alive for asynchronous Wayland clipboard
             # transfer. Never read the user's previous clipboard or history.
             if hasattr(self.backend,"set_clipboard"):self.backend.set_clipboard(args[0])

@@ -15,6 +15,34 @@ import uuid
 
 PIXEL_TOLERANCE = json.loads(Path(__file__).with_name("widget.json").read_text())["clickPixelTolerance"]
 
+# Keyboard focus roles that accept typed text, per platform naming (macOS AX, Windows UIA ControlType, AT-SPI).
+# type sends keys or a paste to whatever has focus. On a page whose single letters are shortcuts (Gmail,
+# 2026-12-16) a typed query landed on a button and opened a compose window, so typing needs a text input.
+TEXT_INPUT_ROLES = {
+    "axtextfield", "axtextarea", "axcombobox", "axsearchfield", "axsecuretextfield",
+    "edit", "combobox",
+    "entry", "password text", "terminal", "editbar", "combo box", "spin button",
+}
+# Roles whose editability the platform does not expose by role alone: decided as unknown, not refused.
+UNDECIDED_ROLES = {"document", "axwebarea", "axgroup", "pane", "custom"}
+
+
+def typing_focus(role, editable=None):
+    """Decide whether typing may go to the focused element: "ok", "refuse" or "unknown" (no evidence)."""
+    role = (role or "").strip().lower().removeprefix("controltype.")
+    if not role:
+        return "unknown"
+    if editable is True or role in TEXT_INPUT_ROLES:
+        return "ok"
+    if editable is None and role in UNDECIDED_ROLES:
+        return "unknown"
+    return "refuse"
+
+
+TYPING_REFUSED = ("키보드 포커스가 입력칸이 아니라({role}) 입력하지 않음. 입력칸을 클릭하고 결과 화면에서 커서가 "
+                  "그 칸에 있는지 본 뒤 다시 입력할 것. 접근성이 입력칸을 알리지 않는 앱이면 그림으로 확인하고 "
+                  "type --force를 쓴다 (종료 코드 1)")
+
 
 def matching_pixels(old, new):
     """Ignore bounded capture color noise, never the fraction of changed pixels."""
@@ -219,6 +247,11 @@ def main(args):
         binding=json.loads(Path(args[4]).read_text(encoding="utf-8"))
         current=json.loads(Path(args[5]).read_text(encoding="utf-8"))
         finalize(state,token,args[2],[int(v) for v in args[3].split(",")],binding,current)
+    elif command=="type-focus":
+        editable={"y":True,"n":False}.get(args[3] if len(args)>3 else "")
+        if typing_focus(args[2] if len(args)>2 else "",editable)=="refuse":
+            print("desk: "+TYPING_REFUSED.format(role=args[2]),file=sys.stderr)
+            sys.exit(1)
     else:raise ValueError("unknown click evidence command")
 
 

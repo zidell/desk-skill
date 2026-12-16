@@ -867,7 +867,12 @@ def dispatch(cmd,args):
             item["text"]=item.get("text","")
         action("sequence",actions);return
     if cmd=="type":
-        text=" ".join(a for a in args if a!="--keys")
+        text=" ".join(a for a in args if a not in ("--keys","--force"))
+        if "--force" not in args:
+            # Typing goes to whatever has focus. Refuse a known non-input; shortcut pages turn letters into commands.
+            focus=native("focus").strip().split("|")
+            if len(focus)>1 and CLICK.typing_focus(focus[1])=="refuse":
+                raise DeskError(1,CLICK.TYPING_REFUSED.format(role=focus[1]))
         if "--keys" in args and not text.isascii():raise DeskError(2,"--keys는 영문·숫자 입력용입니다. 한글은 desk type을 쓰세요.")
         action("type",[],text=text)
         return
