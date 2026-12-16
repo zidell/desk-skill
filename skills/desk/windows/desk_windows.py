@@ -494,12 +494,11 @@ def snapshot(args=(), display=True, use_detector=True, frame=None):
         for e in elements:
             print_element(e)
         out = STATE / "shots" / ("see-"+uuid.uuid4().hex[:8]+".png")
-        fuse.draw_marks(elements, str(raw), b[0], b[1], b[2], str(out))
         if any(w.startswith("OCR: ") for w in warnings):
-            out.unlink(missing_ok=True)  # unread text cannot be masked: no picture rather than an unmasked one
             print("그림 없음: OCR 실패로 비밀값을 가릴 수 없어 그림을 내보내지 않음")
         else:
-            fuse.redact_image(str(out), [(r["box"], r["text"]) for r in texts], b[0], b[1], b[2])
+            fuse.draw_marks(elements, str(raw), b[0], b[1], b[2], str(out),
+                            rows=[(r["box"], r["text"]) for r in texts])
             print(out)
     for warning in warnings:
         log("읽기 상태: " + warning)
@@ -809,9 +808,12 @@ def dispatch(cmd,args):
         raise DeskError(1,"사용자 입력 대기 시간 초과. 사용자에게 확인하세요.")
     if cmd=="open":
         wait_idle();log("앱·파일 열기: "+args[0])
-        if args[0]=="--hwnd":native("activate",args[1])
-        else:native("open",args[0])
-        time.sleep(.7);snapshot(display=not QUIET,use_detector=False);return
+        if args[0]=="--hwnd":
+            native("activate",args[1])  # ActivateWindow verifies the foreground HWND.
+        else:
+            native("open",args[0])
+            time.sleep(.7)  # ShellExecute may still be launching the application.
+        snapshot(display=not QUIET,use_detector=False);return
     if cmd=="read":
         wait_idle();observed_epoch=CLICK.input_epoch(STATE);w=window();blocked_host(w);b=region(args,w,True);path=STATE/"read.png";capture(path,b)
         texts=ocr(path,b)

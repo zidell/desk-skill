@@ -138,7 +138,7 @@ class Session:
         self.accessibility_worker=AccessibilityWorker()
         self.app.aboutToQuit.connect(self.accessibility_worker.close)
         self.quiet=False;self.observation=None;self.expected=None;self.expected_focus=None
-        self.popup_pending=False;self.occluded_panel_box=None
+        self.popup_pending=False;self.occluded_panel_box=None;self.ocr_languages=None
         from widget import Panel,Marks
         self.panel=Panel(STYLE,flags=QtCore.Qt.WindowType.FramelessWindowHint|QtCore.Qt.WindowType.WindowStaysOnTopHint|QtCore.Qt.WindowType.Tool|QtCore.Qt.WindowType.WindowDoesNotAcceptFocus)
         self.panel.setAttribute(QtCore.Qt.WidgetAttribute.WA_ShowWithoutActivating)
@@ -308,7 +308,7 @@ class Session:
             # rounded pixel crop with the requested fractional rectangle creates
             # 1px differences against full-screen evidence at fractional DPI.
             bounds=[ox+left/sx,oy+top/sy,(right-left)/sx,(bottom-top)/sy]
-        path=STATE/"shots"/(uuid.uuid4().hex+".png");image.save(path)
+        path=STATE/"shots"/(uuid.uuid4().hex+".png");image.save(path,compress_level=1)
         return path,bounds
 
     def accessibility(self, window):
@@ -334,7 +334,10 @@ class Session:
 
     def ocr_lines(self, path, bounds):
         """Tesseract lines as "x,y,w,h<TAB>text" in screen coordinates."""
-        languages=run(["tesseract","--list-langs"],self.pump,timeout=5).splitlines()[1:]
+        if not self.ocr_languages:
+            self.ocr_languages=run(["tesseract","--list-langs"],self.pump,timeout=5).splitlines()[1:]
+        languages=self.ocr_languages
+        if not languages:raise DeskError(2,"사용할 수 있는 OCR 언어 모델이 없습니다")
         language="kor+eng" if "kor" in languages and "eng" in languages else "eng" if "eng" in languages else languages[0]
         if "kor" not in languages:self.warnings.append("한국어 OCR 모델 없음: 영어 OCR만 사용합니다")
         tsv=run(["tesseract",str(path),"stdout","-l",language,"--psm","11","-c","tessedit_create_tsv=1"],self.pump,timeout=20)
@@ -381,14 +384,14 @@ class Session:
         marked=path.with_name(path.stem+"-marked.png")
         if recognize:
             palette={key:tuple(int(STYLE[name][i:i+2],16) for i in (1,3,5)) for key,name in (("A","scanControl"),("O","scanText"),("D","scanDetection"))}
-            FUSION.draw_marks(elements,str(path),bounds[0],bounds[1],bounds[2],str(marked),colors=palette)
-            rows=FUSION.ocr_rows(STATE/"ocr.tsv")
+            FUSION.draw_marks(elements,str(path),bounds[0],bounds[1],bounds[2],str(marked),
+                              colors=palette,rows=FUSION.ocr_rows(STATE/"ocr.tsv"))
         else:
             # The raw capture stays the click evidence; the agent gets a copy with secrets painted over.
             marked=path.with_name(path.stem+"-shown.png")
             tsv=STATE/"shot-ocr.tsv";tsv.write_text("\n".join(self.ocr_lines(path,bounds)))
             rows=FUSION.ocr_rows(tsv)
-        FUSION.redact_image(str(path if not recognize else marked),rows,bounds[0],bounds[1],bounds[2],out=str(marked))
+            FUSION.redact_image(str(path),rows,bounds[0],bounds[1],bounds[2],out=str(marked))
         if recognize and not window.get("popups"):
             self.marks.scan(elements,self.backend.region);self.place_marks()
         result=["→ "+window["app"]+" · "+window["title"], "region: "+",".join(map(str,bounds)), "image: "+str(marked)]

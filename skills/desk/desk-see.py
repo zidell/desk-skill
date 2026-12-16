@@ -88,7 +88,8 @@ def load_captioner(weights_dir):
     dtype = torch.float16 if device == "mps" else torch.float32
     proc = AutoProcessor.from_pretrained("microsoft/Florence-2-base", trust_remote_code=True)
     model = AutoModelForCausalLM.from_pretrained(weights_dir, torch_dtype=dtype, trust_remote_code=True).to(device).eval()
-    cache = {}
+    from collections import OrderedDict
+    cache = OrderedDict()
 
     @torch.inference_mode()
     def caption(image_path, ox, oy, pw, boxes):
@@ -101,6 +102,7 @@ def load_captioner(weights_dir):
             c = im.crop((int((x - ox) * k), int((y - oy) * k), int((x - ox + w) * k), int((y - oy + h) * k))).resize((64, 64))
             key = hashlib.md5(c.tobytes()).hexdigest()
             if key in cache:
+                cache.move_to_end(key)
                 out[i] = cache[key]
             else:
                 crops.append(c)
@@ -112,6 +114,8 @@ def load_captioner(weights_dir):
                                  max_new_tokens=20, num_beams=1, do_sample=False)
             for (i, key), text in zip(keys[start : start + 64], proc.batch_decode(gen, skip_special_tokens=True)):
                 cache[key] = out[i] = text.strip().replace("\t", " ").replace("\n", " ")
+                if len(cache) > 2000:  # Same capacity as Windows local vision.
+                    cache.popitem(last=False)
         return out
 
     return caption
@@ -699,10 +703,11 @@ def fuse(ocr_path, ax_path, det_path):
     return elements
 
 
-def draw_marks(elements, image, ox, oy, pw, out, colors=None):
+def draw_marks(elements, image, ox, oy, pw, out, *, rows, colors=None):
     from PIL import Image, ImageDraw, ImageFont
 
-    im = Image.open(image).convert("RGB")
+    with Image.open(image) as source:
+        im = source.convert("RGB")
     k = im.width / pw
     shrink = min(1.0, 1800 / max(im.width, im.height))
     px = 1 / shrink
@@ -725,10 +730,12 @@ def draw_marks(elements, image, ox, oy, pw, out, colors=None):
         lx, ly = r[0], max(0, r[1] - 14 * px)
         dr.rectangle([lx, ly, lx + tw + 4 * px, ly + 14 * px], fill=col + (235,))
         dr.text((lx + 2 * px, ly), label, fill=(255, 255, 255, 255), font=font)
-    im = Image.alpha_composite(im.convert("RGBA"), overlay).convert("RGB")
+    im.paste(overlay, mask=overlay)
+    del dr, overlay
     if shrink < 1:
         im = im.resize((int(im.width * shrink), int(im.height * shrink)), Image.Resampling.LANCZOS)
-    im.save(out)
+    paint_redactions(im, redact_rects(rows), ox, oy, pw)
+    im.save(out, compress_level=1)
 
 
 def main():
@@ -754,8 +761,7 @@ def main():
                 name = e["name"].replace("\t", " ") + (" " + e["state"] if e.get("state") else "")
                 f.write(f"{i}\t{int(cx)},{int(cy)}\t{e['kind']}\t{name}\t{src}\t{box}\n")
         if len(args) >= 9:
-            draw_marks(elements, args[4], float(args[5]), float(args[6]), float(args[7]), args[8])
-            redact_image(args[8], ocr_rows(ocr_path), float(args[5]), float(args[6]), float(args[7]))
+            draw_marks(elements, args[4], float(args[5]), float(args[6]), float(args[7]), args[8], rows=ocr_rows(ocr_path))
     elif cmd == "redact-image":  # IMAGE OCR_TSV OX OY PW: paint over secrets before the agent sees IMAGE
         redact_image(args[0], ocr_rows(args[1]), float(args[2]), float(args[3]), float(args[4]))
     elif cmd == "redact":  # stdin → stdout filter for text the shell prints directly (read/find)

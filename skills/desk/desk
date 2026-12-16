@@ -410,8 +410,8 @@ click_effect() {
     fi
     [ -f "$STATE/pre.png" ] || return 0
     local i rc=5
-    for i in 1 2 3; do
-        sleep 0.25
+    for i in 0 1 2 3; do
+        [ "$i" = 0 ] || sleep 0.25
         if [ "$("$BIN" wins)" != "$(cat "$STATE/pre-sig" 2>/dev/null)" ]; then rc=0; break; fi
         capture "$STATE/post.png" "$(window_region)"
         if ! cmp -s "$STATE/post.png" "$STATE/pre.png"; then rc=0; break; fi
@@ -421,7 +421,7 @@ click_effect() {
     return $rc
 }
 focus_target() {  # focus_target BOX LABEL X Y [now] — "now": no wait (scrolling only looks)
-    if [ "${5:-}" = now ]; then printf '%s\ttarget\t\n' "$1" | focus target "$2" 3; sleep 0.15
+    if [ "${5:-}" = now ]; then printf '%s\ttarget\t\n' "$1" | focus target "$2" 3
     else printf '%s\ttarget\t\n' "$1" | announce "$2" "$3" "$4"; fi
 }
 focus_point() { focus_target "$(($1 - 14)),$(($2 - 14)),28,28" "$3" "$1" "$2" "${4:-}"; }
@@ -813,18 +813,17 @@ typed_private() {
 
 # Waits until the front window stops changing (two equal captures in a row, at most about 4 s).
 settle() {
-    local region prev="" cur tok f="$STATE/settle-$$.png"
+    local attempt region prev="" cur tok f="$STATE/settle-$$.png"
     CAPTURE_WINDOW=$("$BIN" window)
     CAPTURE_INPUT=$(cat "$STATE/user-input" 2>/dev/null)
     region=$(window_region)
     tok=$(hide_focus)  # one hide for the whole wait: drawing between captures would never settle
-    sleep 0.25
-    for _ in $(seq 1 15); do
+    for attempt in $(seq 1 15); do
+        [ "$attempt" = 1 ] || sleep 0.12
         screencapture -x -R "$region" "$f" 2>/dev/null
         cur=$(md5 -q "$f" 2>/dev/null)
         [ -n "$prev" ] && [ "$cur" = "$prev" ] && break
         prev="$cur"
-        sleep 0.12
     done
     # The last capture is the settled screen: the read that follows uses it (see_build).
     mv -f "$f" "$STATE/settled.png" 2>/dev/null && printf '%s' "$region" >"$STATE/settled-region"

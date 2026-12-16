@@ -28,7 +28,7 @@
   "scanFadeMilliseconds": 350,
   "userPointerThresholdPixels": 10,
   "clickPixelTolerance": 3,
-  "cursorPointsPerSecond": 1400,
+  "cursorPointsPerSecond": 2400,
   "cursorFrameMilliseconds": 8,
   "clickRippleMilliseconds": 300,
   "clickRippleRadius": 32

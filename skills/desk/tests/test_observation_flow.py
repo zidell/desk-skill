@@ -70,6 +70,16 @@ click_text fixture
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.strip(), 'clicked')
 
+    def test_changed_window_ends_click_check_without_sleep(self):
+        result = self.run_shell("""
+touch "$STATE/pre.png" "$STATE/pre-sig"
+BIN=echo
+sleep() { echo unexpected; }
+click_effect
+""")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, '')
+
     def test_quiet_click_does_not_wait_or_capture_result(self):
         result = self.run_shell('''
 QUIET=1
@@ -118,7 +128,8 @@ class LinuxFlow(unittest.TestCase):
         self.assertIs(self.session.observation['elements'], self.elements)
         self.assertIn('OK', output)
         self.assertIn('-marked.png', output)
-        self.fusion.redact_image.assert_called_once()
+        self.fusion.draw_marks.assert_called_once()
+        self.assertIs(self.fusion.draw_marks.call_args.kwargs["rows"], self.fusion.ocr_rows.return_value)
         self.session.marks.scan.assert_called_once()
 
     def test_quiet_action_has_no_capture_or_recognition(self):
@@ -151,6 +162,15 @@ class WindowsFlow(unittest.TestCase):
         self.win.STATE = Path(self.temp.name)
         self.win.CLICK = Mock()
         self.window = {'app': 'Fixture', 'title': 'Test'}
+
+    def test_existing_window_is_ready_when_native_activation_returns(self):
+        w = self.win
+        with patch.multiple(w, build=Mock(), ensure_session=Mock(), wait_idle=Mock(),
+                            log=Mock(), native=Mock(), snapshot=Mock(), time=Mock()):
+            w.dispatch('open', ['--hwnd', '12'])
+            w.native.assert_called_once_with('activate', '12')
+            w.time.sleep.assert_not_called()
+            w.snapshot.assert_called_once()
 
     def test_final_recognition_uses_native_result_capture(self):
         w = self.win

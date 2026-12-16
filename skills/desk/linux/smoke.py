@@ -127,9 +127,11 @@ class Evidence(unittest.TestCase):
         tsv=header+'5\t1\t1\t1\t1\t1\t10\t10\t15\t10\t96\t"\n'+'5\t1\t2\t1\t1\t1\t10\t30\t35\t10\t96\t다슈\n'
         session=object.__new__(desk_linux.Session)
         session.pump=lambda *_:None;session.accessibility=lambda _:[]
-        session.warnings=[];session.occluded_panel_box=None
-        with patch.object(desk_linux,"STATE",self.state),patch.object(desk_linux,"run",side_effect=["languages\neng\nkor\n",tsv]):
+        session.warnings=[];session.occluded_panel_box=None;session.ocr_languages=None
+        with patch.object(desk_linux,"STATE",self.state),patch.object(desk_linux,"run",side_effect=["languages\neng\nkor\n",tsv,tsv]) as run:
+            session.recognize(self.image,[0,0,400,200],{})
             elements,_=session.recognize(self.image,[0,0,400,200],{})
+        self.assertEqual(run.call_count,3)
         self.assertEqual([e["name"] for e in elements],['"','다슈'])
         self.assertEqual(len((self.state/"ocr.tsv").read_text().splitlines()),2)
     def test_malformed_recognition_rectangles_are_ignored(self):

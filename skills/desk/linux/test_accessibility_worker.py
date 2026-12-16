@@ -23,6 +23,11 @@ class WorkerTests(unittest.TestCase):
         for i in range(2,10001):
             self.assertEqual(self.worker.request({})['bindings'],[{'fresh':i}])
             self.assertEqual(self.worker.process.pid,pid)
+    def test_event_pump_does_not_delay_ready_replies(self):
+        delays=[]
+        self.worker.request({},pump=delays.append)
+        self.assertTrue(delays)
+        self.assertEqual(set(delays),{0})
     def test_hang_closes_worker_and_backs_off(self):
         with self.assertRaises(TimeoutError):self.worker.request({'mode':'hang'},timeout=.03)
         self.assertIsNone(self.worker.process)

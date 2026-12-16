@@ -19,7 +19,7 @@ class StopPanelTests(unittest.TestCase):
         namespace={"STATE":self.state,"CLICK":Mock(),"time":Mock()}
         exec(compile(ast.fix_missing_locations(subset),str(source),"exec"),namespace)
         self.session=namespace["Session"]()
-        s=self.session
+        s=self.session;s.observation=None
         s.panel=Mock();s.marks=SimpleNamespace(target=True,elements=[1],ripple=True,hide=Mock())
         s.backend=Mock();s.active=True;s.show_message=Mock();s.pump=Mock();s.place_panel=Mock();s.popup_pending=False
         s.backend.snapshot.return_value={"popups":False}

@@ -44,7 +44,7 @@ class AccessibilityWorker:
             self.process.stdin.flush()
             deadline=time.monotonic()+timeout
             while b"\n" not in self.buffer:
-                if pump:pump(.005)
+                if pump:pump(0)
                 remaining=deadline-time.monotonic()
                 if remaining<=0:raise TimeoutError("접근성 도구 응답 시간 초과")
                 if not select.select([self.process.stdout],[],[],min(.02,remaining))[0]:continue

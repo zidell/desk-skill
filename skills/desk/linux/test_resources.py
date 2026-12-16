@@ -17,6 +17,15 @@ class ResourceTests(unittest.TestCase):
             prune_shots(root,[active],max_bytes=40,max_age=1000,now=100,keep_recent=0)
             self.assertTrue(active.exists());self.assertTrue(other.exists())
             self.assertLessEqual(sum(p.stat().st_size for p in root.glob('*.png')),44)
+    def test_recent_limit_counts_distinct_captures_including_marked_copies(self):
+        with tempfile.TemporaryDirectory() as d:
+            for i in range(5):
+                for suffix in ('','-marked'):
+                    p=Path(d)/f'{i:032x}{suffix}.png'
+                    p.touch();os.utime(p,(i,i))
+            prune_shots(d,now=100,max_age=1,keep_recent=2)
+            self.assertEqual(sorted(int(p.name[:32],16) for p in Path(d).iterdir()),[3,3,4,4])
+
     def test_old_shots_expire(self):
         with tempfile.TemporaryDirectory() as d:
             p=Path(d)/('a'*32+'.png');p.write_bytes(b'x');os.utime(p,(0,0))

@@ -13,11 +13,13 @@ def prune_shots(directory, protected=(), max_bytes=512*1024*1024, max_age=86400,
         try:s=p.stat();files.append((s.st_mtime,p,s.st_size))
         except FileNotFoundError:pass
     total=sum(size for _,_,size in files)
-    recent=[]
-    for _,p,_ in sorted(files,reverse=True):
-        if p.name[:32] not in recent:recent.append(p.name[:32])
-    protected.update(recent[:keep_recent])
-    for modified,p,size in sorted(files):
+    files.sort()
+    recent=set()
+    for _,p,_ in reversed(files):
+        if len(recent)>=keep_recent:break
+        recent.add(p.name[:32])
+    protected.update(recent)
+    for modified,p,size in files:
         if p.name[:32] in protected:continue
         if now-modified>max_age or total>max_bytes:
             p.unlink(missing_ok=True);total-=size
