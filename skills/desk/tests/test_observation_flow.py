@@ -28,7 +28,7 @@ class MacFlow(unittest.TestCase):
     def run_shell(self, script):
         with tempfile.TemporaryDirectory() as state:
             functions = '\n'.join(shell_function(n) for n in ('look', 'typed', 'then_look', 'click_text', 'click_effect'))
-            return subprocess.run(['bash', '-c', 'set -eu\nSTATE="$1"\nQUIET=0\n'+functions+'\n'+script, 'test', state], text=True, capture_output=True)
+            return subprocess.run(['bash', '-c', 'set -eu\nSTATE="$1"\nDIR="$2"\nQUIET=0\n'+functions+'\n'+script, 'test', state, str(ROOT)], text=True, capture_output=True)
 
     def test_batch_has_no_intermediate_scan_and_one_complete_final_result(self):
         result = self.run_shell('''
@@ -37,7 +37,7 @@ see() { echo 'elements + image'; }
 guard_keys() { return 0; }
 focus_still() { return 0; }
 focus() { cat >/dev/null; }
-helper_stub() { case "$1" in focused) printf 'field\\tname\\t0,0,10,10\\n';; type|typekeys) echo delivered;; *) return 90;; esac; }
+helper_stub() { case "$1" in focused) printf 'AXTextField\\tname\\t0,0,10,10\\n';; type|typekeys) echo delivered;; *) return 90;; esac; }
 BIN=helper_stub
 search_text() { echo 'unexpected OCR' >&2; return 99; }
 QUIET=1

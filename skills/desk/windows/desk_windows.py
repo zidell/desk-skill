@@ -817,8 +817,10 @@ def dispatch(cmd,args):
     if cmd=="read":
         wait_idle();observed_epoch=CLICK.input_epoch(STATE);w=window();blocked_host(w);b=region(args,w,True);path=STATE/"read.png";capture(path,b)
         texts=ocr(path,b)
-        redact=module("desk_fusion","desk-see.py").redact
-        for r in texts:x,y,ww,hh=r["box"];print(f"{int(x+ww/2)},{int(y+hh/2)}\t{redact(r['text'])}")
+        rows=[(r["box"],r["text"]) for r in texts]
+        masked=module("desk_fusion","desk-see.py").redact_rows(rows)
+        for ((x,y,ww,hh),_),text in zip(rows,masked):
+            print(f"{int(x+ww/2)},{int(y+hh/2)}\t{text}")
         CLICK.observe(STATE,path,b,w,[{"box":r["box"]} for r in texts],epoch=observed_epoch)
         remember(w);return
     if cmd in ("find","wait-for"):

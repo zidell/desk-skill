@@ -1,0 +1,97 @@
+"""Synthetic password shapes only. No desktop, account or capture required."""
+import importlib.util
+import itertools
+from pathlib import Path
+import string
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+spec = importlib.util.spec_from_file_location("desk_see", ROOT / "desk-see.py")
+see = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(see)
+
+
+class RedactionTests(unittest.TestCase):
+    def test_punctuation_pairs(self):
+        for a, b in itertools.product(string.punctuation, repeat=2):
+            for label in ("password=", "비밀번호: "):
+                text = label + "Ab3d" + a + b + "Fg7h"
+                self.assertEqual(see.redact(text), label + "Ab3****g7h")
+                self.assertTrue(see.redact_rects([([0, 0, 200, 12], text)]))
+
+    def test_unlabelled_ambiguous_values(self):
+        self.assertEqual(see.redact("sfzh sure your data"), "sfzh **** **** data")
+        for a, b in itertools.product(string.punctuation, repeat=2):
+            self.assertEqual(see.redact("Ab3d" + a + b + "Fg7h"), "Ab******7h")
+        for text in ("user2@example.org", "https://example.org/page?x=12", "report_2026.pdf"):
+            self.assertEqual(see.redact(text), text)
+
+    def test_password_lengths_and_quotes(self):
+        for size, hidden in enumerate([0, 4, 1, 2, 3, 2, 3], 3):
+            self.assertEqual(see.redact("pwd=" + "a" * size).count("*"), hidden)
+        self.assertEqual(see.redact('password="Ab3d;&Fg7h"'), 'password="Ab3****g7h"')
+
+    def test_separators(self):
+        for sep in (" ", "  ", "\u00a0", "\u202f", "\u2009", "-", ""):
+            for label in ("", "앱 비밀번호: ", "App password: "):
+                value = sep.join("sfzh dosm yayb buhg".split())
+                result = see.redact(label + value)
+                self.assertEqual(len(result), len(label + value))
+                if sep:
+                    self.assertEqual(result, label + sep.join("sfzh **** **** buhg".split()))
+                else:
+                    self.assertNotIn("dosm", result)
+
+    def test_context_is_local(self):
+        text = "make sure your data"
+        rows = [([0, 0, 150, 16], "App-specific password"), ([0, 35, 170, 16], text),
+                ([0, 350, 170, 16], text), ([0, 50, 170, 16], "Save your work")]
+        self.assertEqual(see.redact_rows(rows), [rows[0][1], "make **** **** data", text, rows[3][1]])
+
+    def test_unordered_fragments_and_rectangles(self):
+        rows = [([i * 50, 20 + i % 2, 40, 16], word)
+                for i, word in enumerate("sfzh dosm yayb buhg".split())][::-1]
+        self.assertEqual(see.redact_rows(rows), ["buhg", "****", "****", "sfzh"])
+        self.assertEqual(len(see.redact_rects(rows)), 2)
+        rows[0][0][0] += 200
+        self.assertFalse(see.redact_rects(rows))
+        rows[0][0][:2] = [150, 70]
+        self.assertFalse(see.redact_rects(rows))
+
+    def test_partial_rows_and_prose(self):
+        rows = [([0, 0, 90, 15], "sfzh dosm"), ([100, 0, 90, 15], "yayb buhg")]
+        self.assertEqual(see.redact_rows(rows), ["sfzh ****", "**** buhg"])
+        for text in ("make sure your data", "make  sure your data", "iPhone15ProMax", "IMG20261030"):
+            self.assertEqual(see.redact(text), text)
+
+    def test_fusion_and_mac_read(self):
+        words = "sfzh dosm yayb buhg".split()
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "rows.tsv"
+            for role in ("", "AXStaticText\t"):
+                path.write_text("".join(f"{50*i},0,40,16\t{role}{word}\n" for i, word in enumerate(words)))
+                result = see.fuse(None if role else path, path if role else None, None)
+                self.assertEqual([e["name"] for e in result], ["sfzh", "****", "****", "buhg"])
+        lines = "".join(f"{50*i},20\t{word}\n" for i, word in enumerate(words))
+        result = subprocess.run([sys.executable, "-B", str(ROOT / "desk-see.py"), "redact"],
+                                input=lines, text=True, capture_output=True, check=True)
+        self.assertEqual(result.stdout, lines.replace("dosm", "****").replace("yayb", "****"))
+
+    def test_app_context_sample(self):
+        import random
+        rng = random.Random(1)
+        for _ in range(10000):
+            parts = ["".join(rng.choices(string.ascii_lowercase, k=4)) for _ in range(4)]
+            self.assertEqual(see.redact(" ".join(parts)),
+                             f"{parts[0]} **** **** {parts[3]}")
+
+    def test_split_image(self):
+        from PIL import Image
+        image = Image.new("RGB", (220, 60), "white")
+        rows = [([0, 0, 120, 16], "앱 비밀번호")]
+        rows.extend(([i * 50, 24, 40, 16], word) for i, word in enumerate("sfzh sure your data".split()))
+        see.paint_redactions(image, see.redact_rects(rows), 0, 0, 220)
+        self.assertEqual([image.getpixel((x, 32))[0] for x in (20, 70, 120, 170)], [255, 48, 48, 255])

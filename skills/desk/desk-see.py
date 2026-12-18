@@ -387,9 +387,29 @@ def _mixed(s, digits=2, letters=2):
     return _digits(s) >= digits and sum(c.isalpha() for c in s) >= letters
 
 
+_SPACE = r"[^\S\r\n]+"
+_FOUR = r"[A-Za-z0-9]{4}"
+_APP_KEY = _FOUR + "(?:" + _SPACE + _FOUR + "){3}" + _E
+_APP_LABEL = re.compile(r"앱\s*(?:전용\s*|승인\s*|특정\s*)?(?:비밀\s*번호|암호)|"
+                        r"\bapp(?:[\s‑-]+specific)?[\s‑-]+passwords?\b", re.I)
+_PASSWORD = re.compile(r"(?i)((?:비밀\s?번호|암호|패스워드|password|passwd|pwd|passcode)\s*[:=：]\s*)"
+                       r"(" + _APP_KEY + r"|\S{4,})")
+
+
+def _mask_password(match):
+    label, value = match.groups()
+    if re.fullmatch(_APP_KEY, value) or re.fullmatch(r"[A-Za-z0-9]{4}(?:-[A-Za-z0-9]{4}){3}", value):
+        return label + _keep(value, 4, 4)
+    # Only paired outer quotes delimit a value. Interior punctuation belongs to it.
+    quote = value[0] if value[0] in "'\"" and value[-1] == value[0] else ""
+    if quote:
+        value = value[1:-1]
+    return label + quote + _middle(value, 2 if len(value) < 8 else 3) + quote
+
+
 REDACTIONS = [
-    # A value after a secret's label: 비밀번호: …, password=…, api_key: …, token=…, 인증번호 123456
-    (re.compile(r"(?i)((?:비밀\s?번호|암호|패스워드|인증\s?(?:번호|코드)|보안\s?코드|password|passwd|pwd|passcode|secret|"
+    # Other labelled values: api_key: …, token=…, 인증번호 123456
+    (re.compile(r"(?i)((?:인증\s?(?:번호|코드)|보안\s?코드|secret|"
                 r"client[_ ]?secret|api[_ -]?key|access[_ -]?key|private[_ -]?key|token|access_token|refresh_token|otp|pin)"
                 r"\s*[:=：]\s*|(?:인증\s?(?:번호|코드)|verification code|OTP)\s+)([^\s,;&\"'<>]{4,})"),
      lambda m: m.group(1) + _middle(m.group(2), 2 if len(m.group(2)) < 8 else 3)),
@@ -440,12 +460,91 @@ REDACTIONS = [
 ]
 
 
-def redact(text):
+def _app_key(value, nearby):
+    # Exact 4x4: avoid guessing stems by stripping arbitrary suffixes.
+    if nearby or any(c.isdigit() for c in value):
+        return True
+    words = _words()
+    return any(g not in words and not (g.endswith("s") and g[:-1] in words) for g in value.lower().split())
+
+
+def _mixed_password(value):
+    # Require a compact mix. Ordinary file names, mail addresses and URLs often have separators.
+    if not value.isascii() or not any(c.isalpha() for c in value):
+        return False
+    symbols = [c for c in value if not c.isalnum()]
+    if not symbols or "://" in value or re.fullmatch(r"[\w.+-]+@[\w.-]+\.[a-zA-Z]{2,}", value):
+        return False
+    mixed_case = not value.islower() and not value.isupper()
+    strong = any(c not in "._-/\\:," for c in symbols)
+    return (_digits(value) and (strong or (mixed_case and len(symbols) >= 2))) or (
+        mixed_case and strong and len(symbols) >= 2)
+
+
+def redact(text, app_context=False):
     if not text:
         return text
+    original = text
+    text = _PASSWORD.sub(_mask_password, text)
+    app_context = app_context or bool(_APP_LABEL.search(text))
+    text = re.sub(_B + _APP_KEY, lambda m: _keep(m.group(), 4, 4)
+                  if _app_key(m.group(), app_context) else m.group(), text)
     for pattern, fix in REDACTIONS:
         text = pattern.sub(fix, text)
-    return text
+    # A label and its value can be separate OCR boxes. Keep established masks and their boundaries.
+    return re.sub(r"\S{8,}", lambda m: _middle(m.group(), 2)
+                  if original[m.start():m.end()] == m.group() and _mixed_password(m.group()) else m.group(), text)
+
+
+def redact_rows(rows, labels=None):
+    """Keep original boxes and order. Reassemble only adjacent 4-character chunks on one baseline."""
+    if labels is None:
+        labels = [box for box, text in rows if _APP_LABEL.search(text)]
+    masked = []
+    chunks = []
+    for i, (box, text) in enumerate(rows):
+        x, y, w, h = box
+        nearby = any(abs(y - ly) <= 6 * max(h, lh) and lx <= x + w + 160 and x <= lx + lw + 160
+                     for lx, ly, lw, lh in labels)
+        masked.append(redact(text, nearby))
+        if re.fullmatch(_FOUR + "(?:" + _SPACE + _FOUR + "){0,2}", text):
+            chunks.append((y + h / 2, x, i, nearby))
+
+    # OCR order varies. Cluster by vertical centre before sorting each line left to right.
+    lines = []
+    for chunk in sorted(chunks):
+        cy, _, i, _ = chunk
+        if not lines or cy - lines[-1][0][0] > rows[i][0][3] * .45:
+            lines.append([])
+        lines[-1].append(chunk)
+    for line in lines:
+        line.sort(key=lambda item: item[1])
+        for start in range(len(line)):
+            parts = []
+            right = None
+            count = 0
+            context = False
+            for _, x, i, nearby in line[start:start + 4]:
+                (_, _, w, h), text = rows[i]
+                if right is not None and not -h * .25 <= x - right <= 2 * h:
+                    break
+                right = x + w
+                parts.append(i)
+                context |= nearby
+                count += len(text.split())
+                if count >= 4:
+                    break
+            if count != 4 or len(parts) < 2:
+                continue
+            joined = " ".join(rows[i][1] for i in parts)
+            result = redact(joined, context)
+            offset = 0
+            for i in parts:
+                size = len(rows[i][1])
+                segment = result[offset:offset + size]
+                masked[i] = "".join("*" if b == "*" else a for a, b in zip(masked[i], segment))
+                offset += size + 1
+    return masked
 
 
 def redact_rects(rows):
@@ -454,8 +553,8 @@ def redact_rects(rows):
     rows: [(box [x, y, w, h] in screen points, text)]. redact() keeps the length, so the hidden
     characters' share of the line gives their span; half a character of padding covers glyph width."""
     rects = []
-    for box, text in rows:
-        masked = redact(text)
+    rows = list(rows)
+    for (box, text), masked in zip(rows, redact_rows(rows)):
         if masked == text or len(masked) != len(text):
             continue
         hidden = [i for i, (a, b) in enumerate(zip(text, masked)) if a != b]
@@ -573,9 +672,13 @@ def read_lines(path, fields):
 
 
 def fuse(ocr_path, ax_path, det_path):
-    ocr = [{"box": r[0], "text": redact(r[1].strip()), "used": False} for r in read_lines(ocr_path, 2) if r[1].strip()]
-    ax = [{"box": r[0], "role": r[1], "name": redact(r[2].strip()) if len(r) > 2 else "",
-           "state": r[3].strip() if len(r) > 3 else ""} for r in read_lines(ax_path, 2)]
+    texts = [(box, text.strip()) for box, text in ocr_rows(ocr_path)]
+    controls = read_lines(ax_path, 2)
+    names = [(r[0], r[2].strip() if len(r) > 2 else "") for r in controls]
+    labels = [box for box, text in texts + names if _APP_LABEL.search(text)]
+    ocr = [{"box": box, "text": text, "used": False} for (box, _), text in zip(texts, redact_rows(texts, labels))]
+    ax = [{"box": r[0], "role": r[1], "name": name, "state": r[3].strip() if len(r) > 3 else ""}
+          for r, name in zip(controls, redact_rows(names, labels))]
     det = []
     for r in sorted(read_lines(det_path, 2), key=lambda r: -float(r[1])):  # the detector repeats itself
         if area(r[0]) >= 36 and not any(iou(r[0], d["box"]) > 0.6 for d in det):
@@ -765,8 +868,20 @@ def main():
     elif cmd == "redact-image":  # IMAGE OCR_TSV OX OY PW: paint over secrets before the agent sees IMAGE
         redact_image(args[0], ocr_rows(args[1]), float(args[2]), float(args[3]), float(args[4]))
     elif cmd == "redact":  # stdin → stdout filter for text the shell prints directly (read/find)
-        for line in sys.stdin:
-            sys.stdout.write(redact(line))
+        lines = list(sys.stdin)
+        rows, indices = [], []
+        for i, line in enumerate(lines):
+            hit = re.fullmatch(r"(-?\d+),(-?\d+)\t(.*)\n?", line)
+            if hit:
+                # Swift read/find return centres only. Estimate a four-letter box.
+                x, y = map(int, hit.group(1, 2))
+                rows.append(([x - 16, y - 8, 32, 16], hit[3]))
+                indices.append(i)
+            else:
+                lines[i] = redact(line)
+        for i, text in zip(indices, redact_rows(rows)):
+            lines[i] = lines[i].split("\t", 1)[0] + "\t" + text + "\n"
+        sys.stdout.writelines(lines)
         sys.stdout.flush()
     elif cmd == "caption":
         caption_later(*args)
