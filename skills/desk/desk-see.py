@@ -24,6 +24,7 @@ import re
 import socket
 import sys
 import time
+from urllib.parse import unquote
 
 # ── detector (server side; torch is imported only here) ─────────────────────────────────────────
 
@@ -407,12 +408,7 @@ def _mask_password(match):
     return label + quote + _middle(value, 2 if len(value) < 8 else 3) + quote
 
 
-REDACTIONS = [
-    # Other labelled values: api_key: …, token=…, 인증번호 123456
-    (re.compile(r"(?i)((?:인증\s?(?:번호|코드)|보안\s?코드|secret|"
-                r"client[_ ]?secret|api[_ -]?key|access[_ -]?key|private[_ -]?key|token|access_token|refresh_token|otp|pin)"
-                r"\s*[:=：]\s*|(?:인증\s?(?:번호|코드)|verification code|OTP)\s+)([^\s,;&\"'<>]{4,})"),
-     lambda m: m.group(1) + _middle(m.group(2), 2 if len(m.group(2)) < 8 else 3)),
+CREDENTIALS = [
     # JWT: eyJ….eyJ….signature
     (re.compile(_B + r"eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}"), lambda m: _keep(m.group(), 6, 4)),
     # Prefixed API tokens: sk-/sk-ant-/sk-proj-, sk_live_/pk_live_/rk_, ghp_/github_pat_, xoxb-, glpat-, npm_, hf_,
@@ -422,6 +418,18 @@ REDACTIONS = [
      lambda m: m.group(1) + _keep(m.group(2), 4, 4)),
     # Telegram bot token: 123456789:AA…
     (re.compile(_B + r"\d{8,10}:[A-Za-z0-9_-]{30,}" + _E), lambda m: _keep(m.group(), 4, 4)),
+    # Google OAuth: refresh token 1//0…, access token ya29.…, authorization code 4/0… (shows up in redirect URLs)
+    (re.compile(_B + r"(1//0|ya29\.|4/0)([A-Za-z0-9_\-.]{20,})" + _E), lambda m: m.group(1) + _keep(m.group(2), 2, 4)),
+]
+
+
+REDACTIONS = [
+    # Other labelled values: api_key: …, token=…, 인증번호 123456
+    (re.compile(r"(?i)((?:인증\s?(?:번호|코드)|보안\s?코드|secret|"
+                r"client[_ ]?secret|api[_ -]?key|access[_ -]?key|private[_ -]?key|token|access_token|refresh_token|otp|pin)"
+                r"\s*[:=：]\s*|(?:인증\s?(?:번호|코드)|verification code|OTP)\s+)([^\s,;&\"'<>]{4,})"),
+     lambda m: m.group(1) + _middle(m.group(2), 2 if len(m.group(2)) < 8 else 3)),
+    *CREDENTIALS,
     # 주민등록번호·외국인등록번호: 900101-1234567, 9001011234567 → 900101-1******
     (re.compile(_B + r"\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])\s?-?\s?[1-8]\d{6}" + _E), lambda m: _keep(m.group(), 7)),
     # 운전면허번호: 11-12-123456-12 → 11-12-******-12
@@ -437,8 +445,6 @@ REDACTIONS = [
      lambda m: _keep(m.group(), 3, 3) if 10 <= _digits(m.group()) <= 14 else m.group()),
     # 여권번호: M12345678, MA1234567
     (re.compile(_B + r"[A-Z]{1,2}\d{7,8}" + _E), lambda m: _keep(m.group(), 2, 2) if len(m.group()) == 9 else m.group()),
-    # Google OAuth: refresh token 1//0…, access token ya29.…, authorization code 4/0… (shows up in redirect URLs)
-    (re.compile(_B + r"(1//0|ya29\.|4/0)([A-Za-z0-9_\-.]{20,})" + _E), lambda m: m.group(1) + _keep(m.group(2), 2, 4)),
     # 4×4 grouped keys: Google app password "abcd efgh ijkl mnop", Apple "abcd-efgh-ijkl-mnop", license keys.
     # OCR misreads a letter now and then ("sfzh" → "sfizh"), so a group may be 3–6 characters
     (re.compile(_B + r"[A-Za-z0-9]{3,6}(?:([ -])[A-Za-z0-9]{3,6})(?:\1[A-Za-z0-9]{3,6}){2,3}" + _E),
@@ -481,7 +487,56 @@ def _mixed_password(value):
         mixed_case and strong and len(symbols) >= 2)
 
 
+# Split before the generic random-string rules. Never decode or reserialize the address:
+# OCR coordinates rely on every original character, including percent escapes and duplicate keys.
+_RESOURCE = re.compile(
+    r"""(?ix)(?:
+        (?<!\w)(?:(?:https?|file)://|[a-z]:[\\/])[^\s<>"']+
+        # A slash inside a password is not a path boundary.
+        |(?:(?<!\S)|(?<=(?<!\S)["'(<\[])|(?<==["'])|(?<=url\())\.{0,2}/[^\s<>"']+
+        |(?<![\w./+%-])(?:[\w.-]+/)*[\w.-]+\.
+        (?:[cm]?js|css|map|wasm|png|jpe?g|gif|svg|ico|webp|avif|woff2?|ttf|otf|json|html?|pdf|mp[34]|webm)
+        (?![\w.-])(?:[?\#][^\s<>"']*)?
+    )""")
+_PARAM = re.compile(r"([?&#;])([^?&#;=]+)=([^&#;]*)")
+_SECRET_PARAM = re.compile(
+    r"(?i)(?:.*[-_.])?(?:token|password|passwd|pwd|passcode|secret|signature|sig|key|apiKey|"
+    r"accessToken|refreshToken|idToken|auth|authorization|credential|otp|pin|code|비밀번호|암호)")
+_USERINFO = re.compile(r"^((?:https?:)?//[^/@?#:]*:)([^/?#]*)(?=@)", re.I)
+_SECRET_LABEL = re.compile(r"(?i)(?:password|passwd|pwd|passcode|비밀\s?번호|암호|패스워드|token|secret|"
+                           r"api[_ -]?key|access[_ -]?key|private[_ -]?key|otp|pin)\s*[:=：]\s*[\"']?$")
+
+
+def _redact_resource(address):
+    def param(match):
+        sep, name, value = match.groups()
+        if _SECRET_PARAM.fullmatch(unquote(name)):
+            value = _middle(value, 3 if len(value) >= 8 else 2)
+        return sep + name + "=" + value
+
+    address = _USERINFO.sub(lambda m: m[1] + _middle(m[2], 2), address)
+    address = _PARAM.sub(param, address)
+    for pattern, fix in CREDENTIALS:
+        address = pattern.sub(fix, address)
+    return address
+
+
 def redact(text, app_context=False):
+    if not text:
+        return text
+    pieces = []
+    start = 0
+    for match in _RESOURCE.finditer(text):
+        if _SECRET_LABEL.search(text[start:match.start()]):
+            continue
+        pieces.append(_redact_plain(text[start:match.start()], app_context))
+        pieces.append(_redact_resource(match.group()))
+        start = match.end()
+    pieces.append(_redact_plain(text[start:], app_context))
+    return "".join(pieces)
+
+
+def _redact_plain(text, app_context):
     if not text:
         return text
     original = text
@@ -561,8 +616,13 @@ def redact_rects(rows):
         n = len(text)
         x, y, w, h = box
         char = w / max(n, 1)
-        lo, hi = x + char * hidden[0] - char / 2, x + char * (hidden[-1] + 1) + char / 2
-        rects.append([lo, y - 2, hi - lo, h + 4])
+        # Separate secrets can flank a useful URL or public query fields on the same line.
+        first = hidden[0]
+        for i, last in enumerate(hidden):
+            if i + 1 == len(hidden) or hidden[i + 1] > last + 2:
+                rects.append([x + char * (first - .5), y - 2, char * (last - first + 2), h + 4])
+                if i + 1 < len(hidden):
+                    first = hidden[i + 1]
     return rects
 
 

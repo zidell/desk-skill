@@ -95,3 +95,35 @@ class RedactionTests(unittest.TestCase):
         rows.extend(([i * 50, 24, 40, 16], word) for i, word in enumerate("sfzh sure your data".split()))
         see.paint_redactions(image, see.redact_rects(rows), 0, 0, 220)
         self.assertEqual([image.getpixel((x, 32))[0] for x in (20, 70, 120, 170)], [255, 48, 48, 255])
+
+    def test_resource_addresses(self):
+        asset = "bundle.a8Kd93Lx02Qz12345.js?v=1a2b3c4d5e6f7g8h#top"
+        for prefix in ("https://cdn.example/", "http://localhost:8000/", "file:///tmp/", "/assets/",
+                       "//cdn.example/", "./", "../", "static/css/", "", "C:\\assets\\"):
+            text = "Load " + prefix + asset + " now"
+            self.assertEqual(see.redact(text), text)
+            self.assertFalse(see.redact_rects([([0, 0, 600, 12], text)]))
+        for text in ('src="/assets/1234567890123456.png"', 'url(https://cdn.example/abcdef12345678901234)',
+                     "a8Kd93Lx02Qz12345.css", "abcdef12345678901234.png", "/assets/0123456789012345"):
+            self.assertEqual(see.redact(text), text)
+
+    def test_resource_secrets(self):
+        for key in ("token", "password", "Signature", "X-Amz-Signature", "access_token", "api_key", "to%6ben"):
+            prefix = "../assets/app.js?v=1234567890123456&" + key + "="
+            suffix = "&page=42#section"
+            text = prefix + "abcdefghij" + suffix
+            self.assertEqual(see.redact(text), prefix + "abc****hij" + suffix)
+        self.assertEqual(see.redact("https://user:abcdefgh@host/path#token=abc"),
+                         "https://user:ab****gh@host/path#token=***")
+        self.assertNotEqual(see.redact("password=abcdef12345678901234.js"), "password=abcdef12345678901234.js")
+        self.assertIn("****", see.redact("https://example.org/ghp_" + "a" * 24))
+        text = "pwd=abcdefghij https://example.org/1234567890123456 pwd=abcdefghij"
+        self.assertEqual(see.redact(text), text.replace("abcdefghij", "abc****hij"))
+
+    def test_public_fields_between_secrets_stay_visible(self):
+        text = "https://example.org/?password=abcdefghij&v=1234567890123456&token=abcdefghij"
+        self.assertEqual(see.redact(text), text.replace("abcdefghij", "abc****hij"))
+        rects = see.redact_rects([([0, 0, len(text) * 10, 16], text)])
+        self.assertEqual(len(rects), 2)
+        self.assertLess(rects[0][0] + rects[0][2], text.index("&v=") * 10)
+        self.assertGreater(rects[1][0], text.index("&token") * 10)
