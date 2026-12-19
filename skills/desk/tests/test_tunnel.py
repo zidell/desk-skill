@@ -4,7 +4,9 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import signal
 import socket
+import subprocess
 import struct
 import sys
 import tempfile
@@ -117,6 +119,54 @@ class TunnelTests(unittest.TestCase):
                 finally:
                     server.shutdown()
                     thread.join()
+
+    def test_interrupt_during_rpc_shutdown_is_deferred(self):
+        previous = signal.getsignal(signal.SIGINT)
+        shutdown = tunnel.Server.shutdown
+
+        def interrupt(server):
+            for _ in range(3):
+                os.kill(os.getpid(), signal.SIGINT)
+            shutdown(server)
+
+        prep = subprocess.CompletedProcess([], 0, json.dumps(dict(route="/route", socket="/remote/s")))
+        with patch.object(tunnel.Server, "shutdown", interrupt), patch.object(subprocess, "call", return_value=0), \
+                patch.object(subprocess, "run", return_value=prep) as run:
+            with self.assertRaises(KeyboardInterrupt):
+                tunnel.connect("server", "/project")
+            self.assertEqual(run.call_count, 2)
+            self.assertIn("cleanup /route /remote/s", run.call_args.args[0][-1])
+        self.assertIs(signal.getsignal(signal.SIGINT), previous)
+
+    def test_cleanup_survives_terminal_group_interrupts(self):
+        with tempfile.TemporaryDirectory() as folder:
+            home = Path(folder)
+            ssh = home / "ssh"
+            ssh.write_text("""#!/bin/sh
+case "$*" in
+    *BatchMode=yes*)
+        kill -INT -"$PPID"
+        kill -INT -"$PPID"
+        for arg do :; done; exec sh -c "$arg"
+        ;;
+    *ExitOnForwardFailure=yes*) exit 0 ;;
+    *) cat >/dev/null
+       echo '{"route":"route","socket":"session/s"}' ;;
+esac
+""")
+            ssh.chmod(0o700)
+            script = home / ".local/share/desk-client/desk-tunnel.py"
+            script.parent.mkdir(parents=True)
+            script.symlink_to(tunnel.__file__)
+            (home / "route").write_text(json.dumps(dict(socket="session/s")))
+            (home / "session").mkdir()
+            env = dict(os.environ, HOME=folder, PATH=folder + os.pathsep + os.environ["PATH"])
+            result = subprocess.run([sys.executable, tunnel.__file__, "server", "/project"],
+                                    env=env, cwd=folder, capture_output=True, start_new_session=True, timeout=10)
+            self.assertEqual(result.returncode, 130, result.stderr)
+            self.assertNotIn(b"Traceback", result.stderr)
+            self.assertFalse((home / "route").exists())
+            self.assertFalse((home / "session").exists())
 
     def test_reconnect_cleanup_preserves_new_route_and_native_skill(self):
         from io import StringIO

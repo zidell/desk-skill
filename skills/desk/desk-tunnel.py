@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import re
 import shlex
+import signal
 import socket
 import socketserver
 import struct
@@ -233,6 +234,24 @@ def bootstrap(payload):
     print(json.dumps(dict(socket=value["socket"], route=str(route))))
 
 
+@contextmanager
+def defer_interrupt():
+    # Let the SSH retry wrapper see exit 130 only after cleanup is complete.
+    interrupted = False
+
+    def remember(signum, frame):
+        nonlocal interrupted
+        interrupted = True
+
+    previous = signal.signal(signal.SIGINT, remember)
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGINT, previous)
+    if interrupted:
+        raise KeyboardInterrupt
+
+
 def connect(server, directory, check=False, remote_args=None):
     if sys.platform == "win32":
         raise ValueError("이 Unix 소켓 터널 실행기는 macOS·Linux 클라이언트용입니다")
@@ -258,7 +277,7 @@ def connect(server, directory, check=False, remote_args=None):
         with Server(local_socket, Handler) as rpc:
             os.chmod(local_socket, 0o600)
             rpc.action_lock = threading.Lock()
-            thread = threading.Thread(target=rpc.serve_forever, daemon=True)
+            thread = threading.Thread(target=rpc.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
             thread.start()
             if check or remote_args:
                 command = 'cd -- ' + shlex.quote(directory) + ' && "$HOME/.local/bin/desk" ' + shlex.join(remote_args or ["doctor"])
@@ -270,15 +289,17 @@ def connect(server, directory, check=False, remote_args=None):
                 print(f"[desk] 클라이언트 화면 연결: {socket.gethostname()} → {server}", file=sys.stderr)
                 result = subprocess.call([*ssh, "-o", "ExitOnForwardFailure=yes", "-R", remote["socket"] + ":" + local_socket, *tty, server, command])
             finally:
-                rpc.shutdown()
-                # Remove only this session's route; a newer connection may own it.
-                cleanup_command = 'python3 "$HOME/.local/share/desk-client/desk-tunnel.py" cleanup ' + shlex.quote(remote["route"]) + " " + shlex.quote(remote["socket"])
-                try:
-                    cleaned = subprocess.run([*ssh, "-o", "BatchMode=yes", server, cleanup_command], stdout=subprocess.DEVNULL, timeout=15)
-                    if cleaned.returncode:
+                with defer_interrupt():
+                    rpc.shutdown()
+                    # Remove only this session's route; a newer connection may own it.
+                    cleanup_command = 'python3 "$HOME/.local/share/desk-client/desk-tunnel.py" cleanup ' + shlex.quote(remote["route"]) + " " + shlex.quote(remote["socket"])
+                    try:
+                        cleaned = subprocess.run([*ssh, "-o", "BatchMode=yes", server, cleanup_command],
+                                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                                 start_new_session=True, timeout=15)
+                        cleaned.check_returncode()
+                    except (OSError, subprocess.SubprocessError):
                         print("[desk] 서버의 연결 기록 정리 실패. 터널은 종료됐습니다.", file=sys.stderr)
-                except (OSError, subprocess.TimeoutExpired):
-                    print("[desk] 서버의 연결 기록 정리 실패. 터널은 종료됐으며 화면 조작은 연결 오류로 거부됩니다.", file=sys.stderr)
     return result
 
 
@@ -302,5 +323,7 @@ def main():
 if __name__ == "__main__":
     try:
         raise SystemExit(main())
+    except KeyboardInterrupt:
+        sys.exit(130)
     except (OSError, ValueError, ConnectionError, subprocess.TimeoutExpired) as exc:
         sys.exit(f"desk-client: {exc}")
