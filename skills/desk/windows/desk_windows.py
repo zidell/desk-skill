@@ -336,8 +336,15 @@ async def recognize(bitmap, b, scale, engines):
     return rows
 
 
-def ocr(path, b):
-    return asyncio.run(ocr_async(path, b))
+OCR_EVENTS = []
+
+
+def ocr(path, b, use="image"):
+    event = {"use": use, "rows": None}
+    OCR_EVENTS.append(event)
+    rows = asyncio.run(ocr_async(path, b))
+    event["rows"] = len(rows)
+    return rows
 
 
 def module(name, filename):
@@ -437,7 +444,7 @@ def snapshot(args=(), display=True, use_detector=True, frame=None):
             raise DeskError(6, "결과 캡처 뒤 사용자 입력이 바뀌어 멈춤")
     warnings = []
     with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
-        fo = pool.submit(ocr, raw, b)
+        fo = pool.submit(ocr, raw, b, "elements+image" if display else "elements")
         fa = pool.submit(native, "uia", structured=True, timeout=6)
         fd = pool.submit(detector, raw, b) if use_detector else None
         try:
@@ -699,7 +706,7 @@ def ask(args):
     id=time.strftime("%Y%m%d-%H%M%S")+"-"+uuid.uuid4().hex[:8]
     d=STATE/"ask";d.mkdir(exist_ok=True)
     path=d/(id+".png");capture(path,b)
-    texts=ocr(path,b)
+    texts=ocr(path,b,"ask+image")
     (d/(id+".ocr")).write_text("\n".join(r["text"] for r in texts),encoding="utf-8")
     record.new(str(d),id,boxarg(b),kind,w["app"]+" · "+w["title"],question)
     out=STATE/"shots"/("ask-"+id+".png");ruler(path,out,b,texts)
@@ -748,6 +755,8 @@ def doctor():
 
 HELP="""desk begin '요청 요약' | end | stop | status | doctor | log [N]
 desk say '지금 하는 일' | handoff '안내' [초]
+desk review [N]                 최근 24시간 명령·OCR 용도·반환 텍스트 조회
+desk redact-init | redact-check 개인 마스킹 규칙 복사 / 검사
 desk see | shot [--full | --region x,y,w,h] [저장경로] | look | front
 desk read [--window | --full | --region x,y,w,h]
 desk find '글자' [--full] | wait-for '글자' [초] [--gone] [--full]
@@ -816,7 +825,7 @@ def dispatch(cmd,args):
         snapshot(display=not QUIET,use_detector=False);return
     if cmd=="read":
         wait_idle();observed_epoch=CLICK.input_epoch(STATE);w=window();blocked_host(w);b=region(args,w,True);path=STATE/"read.png";capture(path,b)
-        texts=ocr(path,b)
+        texts=ocr(path,b,"read")
         rows=[(r["box"],r["text"]) for r in texts]
         masked=module("desk_fusion","desk-see.py").redact_rows(rows)
         for ((x,y,ww,hh),_),text in zip(rows,masked):

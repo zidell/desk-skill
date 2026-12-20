@@ -41,6 +41,7 @@ def module(name, filename):
 
 CLICK=module("desk_click", "desk-click.py")
 FUSION=module("desk_fusion", "desk-see.py")
+OCR_EVENTS=[]
 
 
 def state_dir():
@@ -131,6 +132,7 @@ def doctor():
 
 class Session:
     def __init__(self, app):
+        self.ocr_events=[]
         from PyQt6 import QtCore,QtGui,QtWidgets
         self.app=app;self.QtCore=QtCore;self.QtGui=QtGui;self.QtWidgets=QtWidgets
         self.backend=None;self.active=False;self.busy=False;self.lines=[];self.warnings=[];self.last_activity=0;self.last_epoch=None
@@ -333,7 +335,14 @@ class Session:
         for element in elements:element["src"]=sorted(element["src"])
         return elements,bindings
 
-    def ocr_lines(self, path, bounds):
+    def ocr_lines(self, path, bounds, use="elements+image"):
+        event={"use":use,"rows":None}
+        self.ocr_events.append(event)
+        lines=self._ocr_lines(path,bounds)
+        event["rows"]=len(lines)
+        return lines
+
+    def _ocr_lines(self, path, bounds):
         """Tesseract lines as "x,y,w,h<TAB>text" in screen coordinates."""
         if not self.ocr_languages:
             self.ocr_languages=run(["tesseract","--list-langs"],self.pump,timeout=5).splitlines()[1:]
@@ -390,7 +399,7 @@ class Session:
         else:
             # The raw capture stays the click evidence; the agent gets a copy with secrets painted over.
             marked=path.with_name(path.stem+"-shown.png")
-            tsv=STATE/"shot-ocr.tsv";tsv.write_text("\n".join(self.ocr_lines(path,bounds)))
+            tsv=STATE/"shot-ocr.tsv";tsv.write_text("\n".join(self.ocr_lines(path,bounds,"image")))
             rows=FUSION.ocr_rows(tsv)
             FUSION.redact_image(str(path),rows,bounds[0],bounds[1],bounds[2],out=str(marked))
         if recognize and not window.get("popups"):
@@ -758,6 +767,7 @@ class Session:
         raise DeskError(2,"Linux에서 지원하지 않는 명령: "+command+"; desk help 참고")
 
     def receive(self,*unused):
+        events=[]
         connection,_=self.listener.accept();connection.settimeout(.2)
         try:
             data=b""
@@ -769,8 +779,15 @@ class Session:
             argv=json.loads(data)
             if self.busy:raise DeskError(6,"다른 desk 명령이 실행 중입니다")
             self.busy=True
-            try:result={"code":0,"output":self.dispatch(argv)}
-            finally:self.busy=False
+            self.ocr_events=[]
+            FUSION._RULES=None
+            try:
+                result={"code":0,"output":self.dispatch(argv)}
+            except SystemExit as error:
+                result={"code":2,"output":str(error)}
+            finally:
+                events=self.ocr_events
+                self.busy=False
         except CLICK.StaleClick as error:result={"code":6,"output":str(error)}
         except DeskError as error:result={"code":error.code,"output":str(error)}
         except Exception as error:
@@ -781,6 +798,7 @@ class Session:
             self.marks.target=None;self.marks.elements=[];self.marks.ripple=None;self.marks.hide()
             if result["code"]==6:
                 CLICK.invalidate(STATE);self.observation=None;self.expected=None;self.expected_focus=None
+        result["ocr"]=events
         try:connection.sendall(json.dumps(result,ensure_ascii=False).encode()+b"\n")
         except (BrokenPipeError,ConnectionResetError):
             if self.active:self.stop()
@@ -798,6 +816,8 @@ desk click|dclick|rclick X Y | click-el N [--force] | click-text '이름' [N] [-
 desk key primary+l | type '텍스트' | move X Y | drag X Y X2 Y2
 desk scroll X Y up|down|left|right [N] | find '글자' | wait-for '글자' [초] [--gone]
 desk touch-scroll X Y up|down|left|right DELTA [MS] : KDE Wayland 트랙패드 스크롤
+desk review [N]                 최근 24시간 명령·OCR 용도·반환 텍스트 조회
+desk redact-init | redact-check 개인 마스킹 규칙 복사 / 검사
 desk tunnel SERVER /PROJECT : SSH 중계로 개발 서버에 접속 (옵션: desk tunnel --help)
 desk windows | open --id 창ID | open 앱.desktop|URL|파일 | handoff '안내' [초] | wait 초 | log [N]
 desk -q 명령 … : 중간 입력 뒤 결과 캡처 생략. 다음 좌표 클릭 전 새 see/shot 필요.
@@ -857,6 +877,7 @@ def main(argv):
     if argv[0]=="end" and not result["code"]:
         deadline=time.monotonic()+3
         while socket_path().exists() and time.monotonic()<deadline:time.sleep(.02)
+    OCR_EVENTS.extend(result.get("ocr",[]))
     print(result["output"],file=sys.stderr if result["code"] else sys.stdout)
     return result["code"]
 

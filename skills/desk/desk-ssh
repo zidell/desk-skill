@@ -19,7 +19,7 @@ start() {
 	rm -f "$STATE/stop" "$STATE/cmd.sh" "$STATE/out.txt" "$STATE/worker.pid"
 	cat >"$STATE/worker.command" <<EOF
 #!/bin/bash
-desk() { bash "$SKILL_DIR/desk" "\$@"; }
+desk() { DESK_OUTPUT_ROUTE=mac-ssh bash "$SKILL_DIR/desk" "\$@"; }
 echo \$\$ >"$STATE/worker.pid"
 tty >"$STATE/worker.tty"
 echo "desk-ssh 워커: SSH 세션의 desk 명령을 이 화면에서 실행한다. 닫으면 중계가 끊긴다."

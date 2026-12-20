@@ -57,7 +57,7 @@ def execute(args, driver=None):
         return dict(code=0, output=f"대상 클라이언트: {socket.gethostname()} ({sys.platform})\n", images={})
     if command not in COMMANDS:
         raise ValueError("터널에서는 화면 작업 명령만 실행할 수 있습니다")
-    env = dict(os.environ, DESK_AUTO_UPDATE="0")
+    env = dict(os.environ, DESK_AUTO_UPDATE="0", DESK_OUTPUT_ROUTE="ssh-tunnel")
     result = subprocess.run([*(driver or [sys.executable, str(ROOT / "desk.py")]), *args],
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env)
     output = result.stdout.decode("utf-8", errors="replace")

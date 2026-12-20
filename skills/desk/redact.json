@@ -1,0 +1,114 @@
+{
+  "rules": [
+    {
+      "name": "비밀번호 라벨",
+      "regex": "(?i)((?:비밀\\s?번호|암호|패스워드|password|passwd|pwd|passcode)\\s*[:=：]\\s*)([A-Za-z0-9]{4}(?:[^\\S\\r\\n]+[A-Za-z0-9]{4}){3}(?![A-Za-z0-9])|\\S{4,})",
+      "mask": "password"
+    },
+    {
+      "name": "앱 비밀번호",
+      "regex": "(?<![A-Za-z0-9])[A-Za-z0-9]{4}(?:[^\\S\\r\\n]+[A-Za-z0-9]{4}){3}(?![A-Za-z0-9])",
+      "mask": "app"
+    },
+    {
+      "name": "인증번호·토큰",
+      "regex": "(?i)((?:인증\\s?(?:번호|코드)|보안\\s?코드|secret|client[_ ]?secret|api[_ -]?key|access[_ -]?key|private[_ -]?key|token|access_token|refresh_token|otp|pin)\\s*[:=：]\\s*|(?:인증\\s?(?:번호|코드)|verification code|OTP)\\s+)([^\\s,;&\\\"'<>]{4,})",
+      "mask": "label"
+    },
+    {
+      "name": "JWT",
+      "regex": "(?<![A-Za-z0-9])eyJ[A-Za-z0-9_-]{8,}\\.eyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}",
+      "mask": "jwt"
+    },
+    {
+      "name": "API키",
+      "regex": "(?<![A-Za-z0-9])(sk-(?:ant-|proj-)?|[spr]k_(?:live|test)_|gh[pousr]_|github_pat_|xox[abprs]-|glpat-|npm_|hf_|GOCSPX-|SG\\.|AIza|AKIA|ASIA)([A-Za-z0-9_\\-.]{12,})(?![A-Za-z0-9])",
+      "mask": "prefix"
+    },
+    {
+      "name": "텔레그램",
+      "regex": "(?<![A-Za-z0-9])\\d{8,10}:[A-Za-z0-9_-]{30,}(?![A-Za-z0-9])",
+      "mask": "telegram"
+    },
+    {
+      "name": "Google인증",
+      "regex": "(?<![A-Za-z0-9])(1//0|ya29\\.|4/0)([A-Za-z0-9_\\-.]{20,})(?![A-Za-z0-9])",
+      "mask": "google"
+    },
+    {
+      "name": "주민·외국인등록번호",
+      "regex": "(?<![A-Za-z0-9])\\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\\d|3[01])\\s?-?\\s?[1-8]\\d{6}(?![A-Za-z0-9])",
+      "mask": "resident"
+    },
+    {
+      "name": "운전면허번호",
+      "regex": "(?<![A-Za-z0-9])\\d{2}-\\d{2}-\\d{6}-\\d{2}(?![A-Za-z0-9])",
+      "mask": "license"
+    },
+    {
+      "name": "휴대폰",
+      "regex": "(?<![A-Za-z0-9+])(?:\\+82[\\s-]?|0)1[016789][\\s.-]?\\d{3,4}[\\s.-]?\\d{4}(?![A-Za-z0-9])",
+      "mask": "phone"
+    },
+    {
+      "name": "카드",
+      "regex": "(?<![A-Za-z0-9])\\d{4}(?:[\\s-]?\\d{4}){3}(?![A-Za-z0-9])",
+      "mask": "card"
+    },
+    {
+      "name": "Amex",
+      "regex": "(?<![A-Za-z0-9])3[47]\\d{2}[\\s-]?\\d{6}[\\s-]?\\d{5}(?![A-Za-z0-9])",
+      "mask": "card"
+    },
+    {
+      "name": "계좌번호",
+      "regex": "(?<![A-Za-z0-9])\\d{2,6}(?:-\\d{2,8}){2,3}(?![A-Za-z0-9])",
+      "mask": "account"
+    },
+    {
+      "name": "여권번호",
+      "regex": "(?<![A-Za-z0-9])[A-Z]{1,2}\\d{7,8}(?![A-Za-z0-9])",
+      "mask": "passport"
+    },
+    {
+      "name": "묶음키",
+      "regex": "(?<![A-Za-z0-9])[A-Za-z0-9]{3,6}(?:([ -])[A-Za-z0-9]{3,6})(?:\\1[A-Za-z0-9]{3,6}){2,3}(?![A-Za-z0-9])",
+      "mask": "groups"
+    },
+    {
+      "name": "무작위문자열",
+      "regex": "(?<![A-Za-z0-9])[A-Za-z0-9_\\-+/=]{8,}(?![A-Za-z0-9])",
+      "mask": "random"
+    },
+    {
+      "name": "영문16자",
+      "regex": "(?<![A-Za-z0-9])[a-z]{16}(?![A-Za-z0-9])",
+      "mask": "lowercase"
+    },
+    {
+      "name": "제품키",
+      "regex": "(?<![A-Za-z0-9])[A-Z0-9]{4,6}(?:-[A-Z0-9]{4,6}){2,}(?![A-Za-z0-9])",
+      "mask": "product"
+    },
+    {
+      "name": "긴키",
+      "regex": "(?<![A-Za-z0-9])[A-Za-z0-9+/]{16,}={0,2}(?![A-Za-z0-9])",
+      "mask": "long"
+    },
+    {
+      "name": "기호가 섞인 비밀번호",
+      "regex": "\\S{8,}",
+      "mask": "mixed"
+    },
+    {
+      "name": "주소의 비밀번호",
+      "regex": "(?i)^((?:https?:)?//[^/@?#:]*:)([^/?#]*)(?=@)",
+      "mask": "userinfo"
+    },
+    {
+      "name": "주소의 민감한 매개변수 이름",
+      "regex": "(?i)(?:.*[-_.])?(?:token|password|passwd|pwd|passcode|secret|signature|sig|key|apiKey|accessToken|refreshToken|idToken|auth|authorization|credential|otp|pin|code|비밀번호|암호)",
+      "mask": "parameter"
+    }
+  ]
+}

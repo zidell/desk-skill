@@ -6,7 +6,13 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
+sys.dont_write_bytecode = True
 command = sys.argv[2] if sys.argv[1:2] == ["-q"] and len(sys.argv) > 2 else (sys.argv[1] if len(sys.argv) > 1 else "")
+if command == "review":
+    import desk_review
+    sys.exit(desk_review.show(sys.argv[3 if sys.argv[1] == "-q" else 2:]))
+if command in ("redact-init", "redact-check"):
+    sys.exit(subprocess.call([sys.executable, "-I", "-X", "utf8", str(ROOT / "desk-see.py"), command]))
 if command == "tunnel":
     if sys.platform == "win32":
         sys.exit("desk tunnel: macOS·Linux 클라이언트에서만 사용할 수 있습니다")
@@ -37,10 +43,11 @@ if sys.platform == "win32":
     sys.pycache_prefix = str(state / "pycache")
     os.environ["PYTHONPYCACHEPREFIX"] = sys.pycache_prefix
     os.environ.pop("DESK_UPDATE_READY", None)
-    from desk_windows import main
-    raise SystemExit(main(sys.argv[1:]))
+    import desk_review, desk_windows
+    raise SystemExit(desk_review.run(desk_windows.main, sys.argv[1:], desk_windows.OCR_EVENTS))
 if sys.platform == "darwin":
-    os.execv("/bin/bash", ["bash", str(ROOT / "desk"), *sys.argv[1:]])
+    import desk_review
+    raise SystemExit(desk_review.mac(sys.argv[1:]))
 if sys.platform.startswith("linux"):
     state = Path(os.environ.get("DESK_STATE", Path.home() / ".cache" / "desk"))
     # Shared system bindings (Qt, GStreamer, AT-SPI) remain available in this venv.
@@ -51,6 +58,6 @@ if sys.platform.startswith("linux"):
     os.environ["PYTHONPYCACHEPREFIX"] = sys.pycache_prefix
     os.environ.pop("DESK_UPDATE_READY", None)
     sys.path.insert(0, str(ROOT / "linux"))
-    from desk_linux import main
-    raise SystemExit(main(sys.argv[1:]))
+    import desk_review, desk_linux
+    raise SystemExit(desk_review.run(desk_linux.main, sys.argv[1:], desk_linux.OCR_EVENTS))
 sys.exit("desk: 지원하지 않는 OS입니다: " + sys.platform)

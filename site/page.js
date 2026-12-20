@@ -1,6 +1,6 @@
 const translations = {
   en: {
-    title: "Desktop control skill for developers",
+    title: "Privacy-first desktop control for AI agents",
     intro: "Your AI agent reads your screen and uses your mouse and keyboard to carry out tasks.",
     why: "Why I built desk",
     story: "I built desk to automate tasks while reducing the risk of sending API keys or passwords visible on screen during development to an AI server.",
@@ -14,16 +14,21 @@ const translations = {
     bug: "“Reproduce the bug from the GitHub issue in the app, fix it, then repeat the same steps to verify the fix.”",
     design: "“Use desk to open the Figma design and the website I’m building side by side. Find and fix differences in font size and spacing.”",
     receipts: "“Download receipts for this month’s subscription payments and sort them into folders by service.”",
+    reviewLog: "Review the past 24 hours of agent requests, text returned by desk and how OCR was used.",
     safety: "I designed desk to act only on what’s visible on screen. If it does something unexpected, press ESC at any time to stop it.",
     ssh: "With SSH forwarding configured, an agent on your development server can control the Mac or Linux desktop you connected from.",
     support: "Use the same skill in Claude Code, Codex and Antigravity across macOS, Windows and Linux.",
     install: "Installation",
     start: "Start a new chat after installation. Your agent will guide you through permissions on first use.",
     os: "Supports macOS, Windows and Linux (KDE Plasma on Wayland or X11). Check the setup guide for your system.",
-    limits: "Some sensitive details may remain visible."
+    benefits: "Benefits",
+    custom: "Edit or remove default masking rules and add your own for details such as customer IDs or project names.",
+    cautions: "Before you start",
+    watch: "Only use desk when you can watch the agent and press ESC to stop it immediately.",
+    limits: "OCR can misread text, and some details may fall outside your rules. Hide anything you cannot share with the AI before you start."
   },
   'zh-CN': {
-    title: "面向开发者的桌面控制技能",
+    title: "注重隐私保护的 AI 桌面控制技能",
     intro: "AI 助手直接读取你的屏幕，用鼠标和键盘完成任务。",
     why: "开发初衷",
     story: "开发 desk 是为了在自动执行任务的同时，降低开发时屏幕上的 API 密钥或密码被发送到 AI 服务器的风险。",
@@ -37,16 +42,21 @@ const translations = {
     bug: "“在应用中复现 GitHub Issue 里描述的问题，修复后按相同的步骤再测试一次。”",
     design: "“用 desk 并排打开 Figma 设计稿和正在开发的网站，找出并修正字号和间距的差异。”",
     receipts: "“下载本月支付的各项订阅服务的收据，按服务分别存入文件夹。”",
+    reviewLog: "可查看过去 24 小时内 AI 助手发出的请求、desk 返回的文字以及 OCR 结果的用途。",
     safety: "我特意将操作范围限制在屏幕上看得见的内容。如果出现意料之外的操作，随时按 ESC 即可停止。",
     ssh: "配置 SSH 中继后，开发服务器上的助手可以操作你用来连接服务器的 Mac 或 Linux 电脑。",
     support: "在 Claude Code、Codex 和 Antigravity 中使用同一技能控制 macOS、Windows 和 Linux。",
     install: "安装",
     start: "安装后请在新对话中提出请求。首次使用时，助手会引导你授予所需权限。",
     os: "支持 macOS、Windows 和 Linux（KDE Plasma Wayland 或 X11）。请查看对应系统的准备步骤。",
-    limits: "部分敏感信息可能未被完全遮盖。"
+    benefits: "优势",
+    custom: "可以修改或删除默认遮盖规则，也可以添加客户编号、项目名称等自定义规则。",
+    cautions: "注意事项",
+    watch: "请仅在能随时观察操作并按 ESC 立即停止时使用 desk。",
+    limits: "OCR 可能误读文字，规则也可能漏掉敏感信息。开始前请先隐藏不能与 AI 分享的内容。"
   },
   ja: {
-    title: "開発者向けデスクトップ操作スキル",
+    title: "プライバシーを重視した AI デスクトップ操作スキル",
     intro: "AI エージェントがパソコンの画面を読み取り、マウスとキーボードを操作して作業します。",
     why: "開発のきっかけ",
     story: "作業を自動化しながら、開発中に画面に表示される API キーやパスワードが AI サーバーに送られるリスクを減らすために作りました。",
@@ -60,16 +70,21 @@ const translations = {
     bug: "「GitHub の Issue にある不具合を実際のアプリで再現して、修正したら同じ手順でテストして」",
     design: "「desk で Figma のデザインと開発中のサイトを並べて開き、文字の大きさや余白の違いを見つけて直して」",
     receipts: "「今月支払ったサブスクリプションの領収書をダウンロードして、サービスごとにフォルダに分けて」",
+    reviewLog: "過去24時間のエージェントからの依頼、desk が返したテキスト、OCR の用途を確認できます。",
     safety: "操作の対象は画面に見えているものに限定しました。意図しない動作があれば、いつでも ESC キーで停止できます。",
     ssh: "SSH 中継を設定すると、開発サーバーのエージェントから接続元の Mac や Linux PC を操作できます。",
     support: "Claude Code、Codex、Antigravity で同じスキルを使って macOS、Windows、Linux を操作できます。",
     install: "インストール",
     start: "インストール後、新しいチャットで依頼してください。初回は必要な権限を案内します。",
     os: "macOS、Windows、Linux（KDE Plasma Wayland または X11）に対応しています。各 OS の準備手順をご確認ください。",
-    limits: "機密情報の一部が隠れずに残る場合があります。"
+    benefits: "特長",
+    custom: "標準のマスキングルールを編集・削除し、顧客番号やプロジェクト名などを追加できます。",
+    cautions: "注意事項",
+    watch: "操作を見守り、必要なときに ESC ですぐに停止できる状況でのみ使用してください。",
+    limits: "OCR の誤認識やルールの対象外の情報が原因で、機密情報がそのまま AI に送信されることがあります。共有できない情報は事前に画面から隠してください。"
   },
   es: {
-    title: "Control de escritorio para desarrolladores",
+    title: "Control de escritorio para agentes de IA con prioridad en la privacidad",
     intro: "Tu agente de IA lee la pantalla y usa el ratón y el teclado para realizar tareas en tu equipo.",
     why: "Por qué creé desk",
     story: "Creé desk para automatizar tareas y reducir el riesgo de enviar a un servidor de IA las claves de API o contraseñas visibles en pantalla durante el desarrollo.",
@@ -83,13 +98,18 @@ const translations = {
     bug: "«Reproduce en la app el fallo descrito en GitHub, corrígelo y repite los mismos pasos para comprobar que se ha resuelto».",
     design: "«Usa desk para abrir el diseño de Figma junto a la web que estoy desarrollando. Detecta y corrige las diferencias de tamaño de letra y espaciado».",
     receipts: "«Descarga los recibos de las suscripciones que he pagado este mes y organízalos en carpetas por servicio».",
+    reviewLog: "Consulta las solicitudes del agente, el texto devuelto por desk y el uso del OCR durante las últimas 24 horas.",
     safety: "Limité las acciones de desk a lo que se ve en pantalla. Si hace algo inesperado, pulsa ESC en cualquier momento para detenerlo.",
     ssh: "Si configuras la conexión por SSH con desk, el agente del servidor de desarrollo puede controlar el Mac o el equipo Linux desde el que te conectas.",
     support: "Usa la misma herramienta en Claude Code, Codex y Antigravity para controlar macOS, Windows y Linux.",
     install: "Instalación",
     start: "Abre un chat nuevo tras la instalación. La primera vez, el agente te guiará con los permisos.",
     os: "Compatible con macOS, Windows y Linux (KDE Plasma en Wayland o X11). Consulta los requisitos de tu sistema.",
-    limits: "Algunos datos sensibles pueden quedar visibles."
+    benefits: "Ventajas",
+    custom: "Puedes editar o eliminar las reglas predeterminadas y añadir otras para ocultar números de cliente o nombres de proyectos.",
+    cautions: "Precauciones",
+    watch: "Usa desk solo cuando puedas supervisar las acciones y detenerlas de inmediato con ESC.",
+    limits: "El OCR puede leer mal el texto y las reglas pueden pasar por alto datos sensibles. Antes de empezar, oculta lo que no quieras compartir con la IA."
   },
   ko: {}
 };

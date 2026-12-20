@@ -19,7 +19,10 @@
 The detector code is adapted from microsoft/OmniParser util/yolov9.py (CC-BY-4.0); the weights are
 OmniParser-v2.0 icon_detect_v3 (MIT).
 """
+from collections import namedtuple
+import json
 import os
+from pathlib import Path
 import re
 import socket
 import sys
@@ -326,8 +329,6 @@ def _keep_long(s):
     return _keep(s, head, n - hidden - head)
 
 
-_B = r"(?<![A-Za-z0-9])"   # not glued to a longer word or number
-_E = r"(?![A-Za-z0-9])"
 def _middle(s, keep):
     """Hide every character but the first and last `keep` (labelled values may be any characters)."""
     return s[:keep] + "*" * (len(s) - 2 * keep) + s[-keep:] if len(s) > 2 * keep else "*" * len(s)
@@ -390,80 +391,18 @@ def _mixed(s, digits=2, letters=2):
 
 _SPACE = r"[^\S\r\n]+"
 _FOUR = r"[A-Za-z0-9]{4}"
-_APP_KEY = _FOUR + "(?:" + _SPACE + _FOUR + "){3}" + _E
 _APP_LABEL = re.compile(r"앱\s*(?:전용\s*|승인\s*|특정\s*)?(?:비밀\s*번호|암호)|"
                         r"\bapp(?:[\s‑-]+specific)?[\s‑-]+passwords?\b", re.I)
-_PASSWORD = re.compile(r"(?i)((?:비밀\s?번호|암호|패스워드|password|passwd|pwd|passcode)\s*[:=：]\s*)"
-                       r"(" + _APP_KEY + r"|\S{4,})")
-
 
 def _mask_password(match):
     label, value = match.groups()
-    if re.fullmatch(_APP_KEY, value) or re.fullmatch(r"[A-Za-z0-9]{4}(?:-[A-Za-z0-9]{4}){3}", value):
+    if len(value.split()) == 4 or re.fullmatch(r"[A-Za-z0-9]{4}(?:-[A-Za-z0-9]{4}){3}", value):
         return label + _keep(value, 4, 4)
     # Only paired outer quotes delimit a value. Interior punctuation belongs to it.
     quote = value[0] if value[0] in "'\"" and value[-1] == value[0] else ""
     if quote:
         value = value[1:-1]
     return label + quote + _middle(value, 2 if len(value) < 8 else 3) + quote
-
-
-CREDENTIALS = [
-    # JWT: eyJ….eyJ….signature
-    (re.compile(_B + r"eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}"), lambda m: _keep(m.group(), 6, 4)),
-    # Prefixed API tokens: sk-/sk-ant-/sk-proj-, sk_live_/pk_live_/rk_, ghp_/github_pat_, xoxb-, glpat-, npm_, hf_,
-    # GOCSPX-, SG., AIza, AKIA/ASIA
-    (re.compile(_B + r"(sk-(?:ant-|proj-)?|[spr]k_(?:live|test)_|gh[pousr]_|github_pat_|xox[abprs]-|glpat-|npm_|hf_|"
-                r"GOCSPX-|SG\.|AIza|AKIA|ASIA)([A-Za-z0-9_\-.]{12,})" + _E),
-     lambda m: m.group(1) + _keep(m.group(2), 4, 4)),
-    # Telegram bot token: 123456789:AA…
-    (re.compile(_B + r"\d{8,10}:[A-Za-z0-9_-]{30,}" + _E), lambda m: _keep(m.group(), 4, 4)),
-    # Google OAuth: refresh token 1//0…, access token ya29.…, authorization code 4/0… (shows up in redirect URLs)
-    (re.compile(_B + r"(1//0|ya29\.|4/0)([A-Za-z0-9_\-.]{20,})" + _E), lambda m: m.group(1) + _keep(m.group(2), 2, 4)),
-]
-
-
-REDACTIONS = [
-    # Other labelled values: api_key: …, token=…, 인증번호 123456
-    (re.compile(r"(?i)((?:인증\s?(?:번호|코드)|보안\s?코드|secret|"
-                r"client[_ ]?secret|api[_ -]?key|access[_ -]?key|private[_ -]?key|token|access_token|refresh_token|otp|pin)"
-                r"\s*[:=：]\s*|(?:인증\s?(?:번호|코드)|verification code|OTP)\s+)([^\s,;&\"'<>]{4,})"),
-     lambda m: m.group(1) + _middle(m.group(2), 2 if len(m.group(2)) < 8 else 3)),
-    *CREDENTIALS,
-    # 주민등록번호·외국인등록번호: 900101-1234567, 9001011234567 → 900101-1******
-    (re.compile(_B + r"\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])\s?-?\s?[1-8]\d{6}" + _E), lambda m: _keep(m.group(), 7)),
-    # 운전면허번호: 11-12-123456-12 → 11-12-******-12
-    (re.compile(_B + r"\d{2}-\d{2}-\d{6}-\d{2}" + _E), lambda m: _keep(m.group(), 4, 2)),
-    # 휴대폰: 010-1234-5678, 010 1234 5678, 01012345678, +82 10-1234-5678 → 010-****-5678
-    (re.compile(r"(?<![A-Za-z0-9+])(?:\+82[\s-]?|0)1[016789][\s.-]?\d{3,4}[\s.-]?\d{4}" + _E),
-     lambda m: _keep(m.group(), 4 if m.group().startswith("+") else 3, 4)),
-    # 카드·16자리 숫자: 1234-5678-9012-3456, 1234567890123456 → 1234-****-****-3456; Amex 3782-822463-10005
-    (re.compile(_B + r"\d{4}(?:[\s-]?\d{4}){3}" + _E), lambda m: _keep(m.group(), 4, 4)),
-    (re.compile(_B + r"3[47]\d{2}[\s-]?\d{6}[\s-]?\d{5}" + _E), lambda m: _keep(m.group(), 4, 4)),
-    # 계좌번호: 숫자 묶음 3~4개, 숫자 10~14자리 (110-123-456789, 3333-01-1234567, 123-456789-01-234)
-    (re.compile(_B + r"\d{2,6}(?:-\d{2,8}){2,3}" + _E),
-     lambda m: _keep(m.group(), 3, 3) if 10 <= _digits(m.group()) <= 14 else m.group()),
-    # 여권번호: M12345678, MA1234567
-    (re.compile(_B + r"[A-Z]{1,2}\d{7,8}" + _E), lambda m: _keep(m.group(), 2, 2) if len(m.group()) == 9 else m.group()),
-    # 4×4 grouped keys: Google app password "abcd efgh ijkl mnop", Apple "abcd-efgh-ijkl-mnop", license keys.
-    # OCR misreads a letter now and then ("sfzh" → "sfizh"), so a group may be 3–6 characters
-    (re.compile(_B + r"[A-Za-z0-9]{3,6}(?:([ -])[A-Za-z0-9]{3,6})(?:\1[A-Za-z0-9]{3,6}){2,3}" + _E),
-     lambda m: _keep(m.group(), 4, 4) if _random_groups(m.group()) else m.group()),
-    # Any glued token 8+ long that looks generated (_randomish): API keys, secrets, IDs without a known prefix.
-    # Head and tail stay so the agent can still tell which one it is; exact values come from the CLI, not the screen
-    (re.compile(_B + r"[A-Za-z0-9_\-+/=]{8,}" + _E),
-     lambda m: _keep_long(m.group()) if _randomish(m.group()) else m.group()),
-    # The same app password with the spaces lost: 16 lowercase letters that are not one English word
-    (re.compile(_B + r"[a-z]{16}" + _E), lambda m: m.group() if _is_word(m.group()) else _keep(m.group(), 4, 4)),
-    # CD/product keys: 5×5 (Windows), 4–6-char groups of three or more (XXXXX-XXXXX-XXXXX), uppercase or digits
-    (re.compile(_B + r"[A-Z0-9]{4,6}(?:-[A-Z0-9]{4,6}){2,}" + _E),
-     lambda m: _keep(m.group(), 5, 5) if any(c.isdigit() for c in m.group()) or len(m.group().split("-")) >= 4 else m.group()),
-    # A bare 16+ character key mixing letters and digits (no separators): app passwords, serials, hex/base64 secrets
-    (re.compile(_B + r"[A-Za-z0-9+/]{16,}={0,2}" + _E),
-     lambda m: _keep_long(m.group()) if _mixed(m.group()) or (len(m.group()) >= 30 and re.search("[a-z]", m.group())
-                                                               and re.search("[A-Z]", m.group()) and re.search(r"[\d/+]", m.group()))
-     else m.group()),
-]
 
 
 def _app_key(value, nearby):
@@ -499,26 +438,121 @@ _RESOURCE = re.compile(
         (?![\w.-])(?:[?\#][^\s<>"']*)?
     )""")
 _PARAM = re.compile(r"([?&#;])([^?&#;=]+)=([^&#;]*)")
-_SECRET_PARAM = re.compile(
-    r"(?i)(?:.*[-_.])?(?:token|password|passwd|pwd|passcode|secret|signature|sig|key|apiKey|"
-    r"accessToken|refreshToken|idToken|auth|authorization|credential|otp|pin|code|비밀번호|암호)")
-_USERINFO = re.compile(r"^((?:https?:)?//[^/@?#:]*:)([^/?#]*)(?=@)", re.I)
 _SECRET_LABEL = re.compile(r"(?i)(?:password|passwd|pwd|passcode|비밀\s?번호|암호|패스워드|token|secret|"
                            r"api[_ -]?key|access[_ -]?key|private[_ -]?key|otp|pin)\s*[:=：]\s*[\"']?$")
 
 
+DEFAULT_RULES = Path(__file__).with_name("redact.json")
+USER_RULES = Path.home() / ".config" / "desk" / "redact.json"
+
+
+def _long_key(value):
+    return _mixed(value) or (len(value) >= 30 and re.search("[a-z]", value)
+                             and re.search("[A-Z]", value) and re.search(r"[\d/+]", value))
+
+
+# Only named, local formatters can run. No expressions or code from the configuration.
+_FORMATTERS = {
+    "password": _mask_password,
+    "label": lambda m: m[1] + _middle(m[2], 2 if len(m[2]) < 8 else 3),
+    "jwt": lambda m: _keep(m[0], 6, 4),
+    "prefix": lambda m: m[1] + _keep(m[2], 4, 4),
+    "telegram": lambda m: _keep(m[0], 4, 4),
+    "google": lambda m: m[1] + _keep(m[2], 2, 4),
+    "resident": lambda m: _keep(m[0], 7),
+    "license": lambda m: _keep(m[0], 4, 2),
+    "phone": lambda m: _keep(m[0], 4 if m[0].startswith("+") else 3, 4),
+    "card": lambda m: _keep(m[0], 4, 4),
+    "account": lambda m: _keep(m[0], 3, 3) if 10 <= _digits(m[0]) <= 14 else m[0],
+    "passport": lambda m: _keep(m[0], 2, 2) if len(m[0]) == 9 else m[0],
+    "groups": lambda m: _keep(m[0], 4, 4) if _random_groups(m[0]) else m[0],
+    "random": lambda m: _keep_long(m[0]) if _randomish(m[0]) else m[0],
+    "lowercase": lambda m: m[0] if _is_word(m[0]) else _keep(m[0], 4, 4),
+    "product": lambda m: _keep(m[0], 5, 5) if _digits(m[0]) or len(m[0].split("-")) >= 4 else m[0],
+    "long": lambda m: _keep_long(m[0]) if _long_key(m[0]) else m[0],
+    "userinfo": lambda m: m[1] + _middle(m[2], 2),
+}
+
+
+Rules = namedtuple("Rules", "path plain credentials parameters userinfo full")
+
+
+def _load_rules():
+    # A private copy is authoritative, including deletions. Never silently drop a broken policy.
+    path = USER_RULES
+    where = ""
+    try:
+        try:
+            path.lstat()
+        except FileNotFoundError:
+            path = DEFAULT_RULES
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
+        if not isinstance(data, dict) or set(data) != {"rules"} or not isinstance(data["rules"], list):
+            raise ValueError
+        plain, credentials, parameters, userinfo, full = [], [], [], [], []
+        for i, rule in enumerate(data["rules"], 1):
+            where = f" rules[{i-1}]"
+            if not isinstance(rule, dict) or rule.keys() - {"name", "regex", "literal", "mask"}:
+                raise ValueError
+            if ("regex" in rule) == ("literal" in rule):
+                raise ValueError
+            source = rule.get("regex", rule.get("literal"))
+            if not isinstance(source, str) or not source.strip():
+                raise ValueError
+            rx = re.compile(re.escape(source) if "literal" in rule else source)
+            mask = rule.get("mask", "full")
+            if mask in ("password", "label", "prefix", "google", "userinfo") and rx.groups != 2:
+                raise ValueError
+            if mask == "full":
+                full.append(rx)
+            elif mask == "parameter":
+                parameters.append(rx)
+            elif mask == "userinfo":
+                userinfo.append(rx)
+            else:
+                if mask not in _FORMATTERS and mask not in ("app", "mixed"):
+                    raise ValueError
+                plain.append((rx, mask))
+                if mask in ("jwt", "prefix", "telegram", "google"):
+                    credentials.append((rx, _FORMATTERS[mask]))
+        return Rules(path, plain, credentials, parameters, userinfo, full)
+    except (OSError, ValueError, TypeError, re.error, OverflowError, RecursionError):
+        raise SystemExit(f"desk: 마스킹 설정 오류 {path}{where} — JSON 형식과 정규식을 확인하세요.") from None
+
+
+_RULES = None
+
+
+def _rules():
+    global _RULES
+    if _RULES is None:
+        _RULES = _load_rules()
+    return _RULES
+
+
 def _redact_resource(address):
+    rules = _rules()
+
     def param(match):
         sep, name, value = match.groups()
-        if _SECRET_PARAM.fullmatch(unquote(name)):
+        if any(rx.fullmatch(unquote(name)) for rx in rules.parameters):
             value = _middle(value, 3 if len(value) >= 8 else 2)
         return sep + name + "=" + value
 
-    address = _USERINFO.sub(lambda m: m[1] + _middle(m[2], 2), address)
+    for rx in rules.userinfo:
+        address = rx.sub(_FORMATTERS["userinfo"], address)
     address = _PARAM.sub(param, address)
-    for pattern, fix in CREDENTIALS:
+    for pattern, fix in rules.credentials:
         address = pattern.sub(fix, address)
     return address
+
+
+def _mask_full(original, masked):
+    # Always match the original, including URLs and text already partially obscured.
+    for rx in _rules().full:
+        for match in rx.finditer(original):
+            a, b = match.span()
+            masked[a:b] = "*" * (b - a)
 
 
 def redact(text, app_context=False):
@@ -533,26 +567,68 @@ def redact(text, app_context=False):
         pieces.append(_redact_resource(match.group()))
         start = match.end()
     pieces.append(_redact_plain(text[start:], app_context))
-    return "".join(pieces)
+    result = list("".join(pieces))
+    if len(result) != len(text):
+        raise SystemExit("desk: 마스킹 규칙의 캡처 그룹을 확인하세요.")
+    _mask_full(text, result)
+    return "".join(result)
 
 
 def _redact_plain(text, app_context):
     if not text:
         return text
     original = text
-    text = _PASSWORD.sub(_mask_password, text)
-    app_context = app_context or bool(_APP_LABEL.search(text))
-    text = re.sub(_B + _APP_KEY, lambda m: _keep(m.group(), 4, 4)
-                  if _app_key(m.group(), app_context) else m.group(), text)
-    for pattern, fix in REDACTIONS:
+    for pattern, mask in _rules().plain:
+        if mask == "app":
+            nearby = app_context or bool(_APP_LABEL.search(text))
+            fix = lambda m: _keep(m[0], 4, 4) if _app_key(m[0], nearby) else m[0]
+        elif mask == "mixed":
+            fix = lambda m: _middle(m[0], 2) if (original[m.start():m.end()] == m[0]
+                                                  and _mixed_password(m[0])) else m[0]
+        else:
+            fix = _FORMATTERS[mask]
         text = pattern.sub(fix, text)
-    # A label and its value can be separate OCR boxes. Keep established masks and their boundaries.
-    return re.sub(r"\S{8,}", lambda m: _middle(m.group(), 2)
-                  if original[m.start():m.end()] == m.group() and _mixed_password(m.group()) else m.group(), text)
+        if len(text) != len(original):
+            raise SystemExit("desk: 마스킹 규칙의 캡처 그룹을 확인하세요.")
+    return text
+
+
+def _mask_fragments(rows, masked):
+    """Try both possible spaces between nearby OCR boxes without changing their offsets."""
+    def apply(indices):
+        if len(indices) < 2:
+            return
+        for sep in (" ", ""):
+            joined = sep.join(rows[i][1] for i in indices)
+            chars = list(joined)
+            _mask_full(joined, chars)
+            offset = 0
+            for i in indices:
+                size = len(masked[i])
+                masked[i] = "".join("*" if b == "*" else a
+                                    for a, b in zip(masked[i], chars[offset:offset + size]))
+                offset += size + len(sep)
+
+    lines = []
+    for cy, x, i in sorted((y + h / 2, x, i) for i, ((x, y, w, h), _) in enumerate(rows)):
+        if not lines or cy - lines[-1][0][0] > rows[i][0][3] * .45:
+            lines.append([])
+        lines[-1].append((cy, x, i))
+    for line in lines:
+        group = []
+        for _, x, i in sorted(line, key=lambda item: item[1]):
+            _, _, w, h = rows[i][0]
+            if group and not -h * .25 <= x - right <= 2 * h:
+                apply(group)
+                group = []
+            group.append(i)
+            right = x + w
+        apply(group)
 
 
 def redact_rows(rows, labels=None):
-    """Keep original boxes and order. Reassemble only adjacent 4-character chunks on one baseline."""
+    """Keep original boxes and order, including when OCR splits an entry."""
+    rules = _rules()
     if labels is None:
         labels = [box for box, text in rows if _APP_LABEL.search(text)]
     masked = []
@@ -599,6 +675,8 @@ def redact_rows(rows, labels=None):
                 segment = result[offset:offset + size]
                 masked[i] = "".join("*" if b == "*" else a for a, b in zip(masked[i], segment))
                 offset += size + 1
+    if rules.full:
+        _mask_fragments(rows, masked)
     return masked
 
 
@@ -903,7 +981,20 @@ def draw_marks(elements, image, ox, oy, pw, out, *, rows, colors=None):
 
 def main():
     cmd, args = sys.argv[1], sys.argv[2:]
-    if cmd == "serve":
+    if cmd == "redact-init":
+        USER_RULES.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        try:
+            with USER_RULES.open("xb") as out:
+                out.write(DEFAULT_RULES.read_bytes())
+        except FileExistsError:
+            pass
+        print(_rules().path)
+    elif cmd == "redact-check":
+        print(f"마스킹 설정 확인 완료 — {_rules().path}", file=sys.stderr)
+        if sys.stdin and not sys.stdin.isatty():
+            for line in sys.stdin:
+                print(redact(line.rstrip("\r\n")))
+    elif cmd == "serve":
         serve(args[0], args[1])
     elif cmd == "detect":
         detect(args[0], args[1], *args[2:5])

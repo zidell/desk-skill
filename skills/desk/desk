@@ -21,13 +21,20 @@ DIR=$(dirname "$SELF")
 desk_entry_cmd="${1:-}"
 [ "$desk_entry_cmd" = -q ] && desk_entry_cmd="${2:-}"
 case "$desk_entry_cmd" in
-    tunnel) exec python3 "$DIR/desk.py" "$@" ;;
+    tunnel|redact-init|redact-check|review) exec python3 "$DIR/desk.py" "$@" ;;
     begin|update)
         if [ "${DESK_UPDATE_READY:-}" != "$DIR" ]; then
             exec python3 -I "$DIR/desk-update.py" bootstrap "$DIR" "$@"
         fi ;;
 esac
-unset DESK_UPDATE_READY
+if [ "${DESK_MAC_DRIVER:-}" != 1 ]; then
+    exec python3 "$DIR/desk.py" "$@"
+fi
+unset DESK_MAC_DRIVER DESK_UPDATE_READY
+trace_ocr() {
+    [ -n "${DESK_OCR_TRACE:-}" ] || return 0
+    printf '%s %s\n' "$1" "$2" >>"$DESK_OCR_TRACE" || :
+}
 export DESK_WIDGET="$DIR/widget.json"
 STATE="${DESK_STATE:-$HOME/.cache/desk}"
 BIN="$STATE/desk-helper"
@@ -536,6 +543,7 @@ ask() {
     observe_click "$raw" "$region" || return $?
     IFS=, read -r ox oy pw _ <<<"$region"
     "$BIN" ocr "$raw" "$ox" "$oy" "$pw" | cut -f2 >"$ASK/$id.ocr"
+    if [ "${PIPESTATUS[0]}" = 0 ]; then trace_ocr ask "$(wc -l <"$ASK/$id.ocr")"; else trace_ocr ask error; fi
     ask_py new "$ASK" "$id" "$region" "$kind" "$(window_title)" "$q"
     out="$STATE/shots/shot-$(date +%H%M%S).png"
     pxw=$(sips -g pixelWidth "$raw" | awk '/pixelWidth/{print $2}')
@@ -571,9 +579,11 @@ read_screen() {
     capture "$raw" "$region"
     IFS=, read -r ox oy pw _ <<<"$region"
     if [ -n "$needle" ]; then
-        "$BIN" ocr "$raw" "$ox" "$oy" "$pw" "$needle"
+        "$BIN" ocr "$raw" "$ox" "$oy" "$pw" "$needle" || return $?
     else
         "$BIN" ocr "$raw" "$ox" "$oy" "$pw" | redact_text | tee "$STATE/seen.tmp"
+        if [ "${PIPESTATUS[*]}" != "0 0 0" ]; then trace_ocr read error; die "OCR 또는 마스킹 실패"; fi
+        trace_ocr read "$(wc -l <"$STATE/seen.tmp")"
         cut -f2 "$STATE/seen.tmp" >"$STATE/seen"
     fi
     observe_click "$raw" "$region" || return $?
@@ -609,7 +619,8 @@ redact_text() {
 redact_shot() {
     local ox oy pw tsv="$STATE/redact-ocr-$$.txt"
     IFS=, read -r ox oy pw _ <<<"$3"
-    "$BIN" ocrb "$2" "$ox" "$oy" "$pw" >"$tsv" || { rm -f "$tsv" "$1"; die "그림 가리기용 OCR 실패"; }
+    "$BIN" ocrb "$2" "$ox" "$oy" "$pw" >"$tsv" || { trace_ocr image error; rm -f "$tsv" "$1"; die "그림 가리기용 OCR 실패"; }
+    trace_ocr image "$(wc -l <"$tsv")"
     "$STATE/omni/bin/python" -I "$DIR/desk-see.py" redact-image "$1" "$tsv" "$ox" "$oy" "$pw" \
         || { rm -f "$tsv" "$1"; die "그림 가리기 실패 — 그림을 내보내지 않음"; }
     rm -f "$tsv"
@@ -618,8 +629,11 @@ redact_shot() {
 search_text() {
     local needle="$1" full="${2:-}" ocr="$STATE/find-ocr.$$" ax="$STATE/find-ax.$$"
     read_screen --needle "$needle" $full >"$ocr" &
+    local pid=$! status=0
     if [ -z "$full" ]; then ax_find "$needle" >"$ax" & else : >"$ax"; fi
+    wait "$pid" || status=$?
     wait
+    if [ "$status" = 0 ]; then trace_ocr find "$(wc -l <"$ocr")"; else trace_ocr find error; fi
     # One line per text (OCR and nested controls repeat it), at most 15.
     cat "$ocr" "$ax" | drop_pane 1 | redact_text | awk -F'\t' '!seen[$2]++' | head -n 15
     rm -f "$ocr" "$ax"
@@ -697,9 +711,12 @@ see_build() {
     rm -f "$STATE/settled.png" "$STATE/settled-region"
     # The same pixels as the last read (captures of an unchanged screen are byte-identical): its
     # elements still hold. A read takes about 2 s; this check 0.2 s.
-    key="$region $(md5 -q "$new")"
+    local policy="$HOME/.config/desk/redact.json" ocr_pid ocr_status=0
+    [ -e "$policy" ] || policy="$DIR/redact.json"
+    key="$region $(md5 -q "$new") $(md5 -q "$policy")"
     if [ -s "$STATE/elements.tsv" ] && [ "$key" = "$(cat "$STATE/see-key" 2>/dev/null)" ] \
         && { [ -z "$marks" ] || [ -f "$STATE/see-marks.png" ]; }; then
+        trace_ocr cache "$(wc -l <"$STATE/see-ocr.txt")"
         rm -f "$new"
         [ -z "$marks" ] || cp "$STATE/see-marks.png" "$marks"
         if [ "${DESK_ENABLE_CAPTION:-0}" = 1 ] && [ -z "$later" ] && [ "$(cat "$STATE/see-captioned" 2>/dev/null)" != "$key" ]; then
@@ -714,6 +731,7 @@ see_build() {
     printf '%s' "$region" >"$STATE/see-region"
     IFS=, read -r ox oy pw _ <<<"$region"
     "$BIN" ocrb "$raw" "$ox" "$oy" "$pw" >"$STATE/see-ocr.txt" &
+    ocr_pid=$!
     "$BIN" ax 4 >"$STATE/see-ax.txt" 2>"$STATE/see-ax.err" &
     "$BIN" blockers >"$STATE/see-block.txt" 2>/dev/null &
     if wait_detector; then
@@ -721,10 +739,16 @@ see_build() {
     else
         : >"$STATE/see-det.txt"
     fi
+    wait "$ocr_pid" || ocr_status=$?
     wait
+    if [ "$ocr_status" != 0 ]; then
+        trace_ocr elements+image error
+        die "OCR 실패로 그림을 내보내지 않음"
+    fi
+    trace_ocr elements+image "$(wc -l <"$STATE/see-ocr.txt")"
     # Unnamed elements get the captioner's description of their pixels (source C).
     DESK_CAPTION_LATER=${later:+1} DESK_SOCK="$SOCK" "$OMNI/bin/python" -I "$SEE_PY" fuse "$STATE/see-ocr.txt" "$STATE/see-ax.txt" "$STATE/see-det.txt" \
-        "$STATE/elements.tsv" "$raw" "$ox" "$oy" "$pw" ${marks:+"$marks"}
+        "$STATE/elements.tsv" "$raw" "$ox" "$oy" "$pw" ${marks:+"$marks"} || die "마스킹 실패로 결과를 내보내지 않음"
     if [ -f "$STATE/panel-rect" ]; then  # the panel's own labels and input are not the screen
         awk -F'\t' -v r="$(cat "$STATE/panel-rect")" 'BEGIN { split(r, p, ",") }
             { split($2, c, ","); if (c[1] >= p[1] && c[1] <= p[1] + p[3] && c[2] >= p[2] && c[2] <= p[2] + p[4]) next; print }' \
@@ -1147,6 +1171,8 @@ case "$cmd" in
 desk begin ['요청 요약']         제어 세션 시작 (하단 패널 표시, 이전 중지 해제) — 요청마다 한 번
 desk end                        제어 세션 끝 (패널 닫기)
 desk status | stop | log [N]    상태 / 사용자 대신 중지 / 지금까지 한 동작 기록
+desk review [N]                 최근 24시간 명령·OCR 용도·반환 텍스트 조회
+desk redact-init | redact-check 개인 마스킹 규칙 복사 / 검사
 desk tunnel SERVER /PROJECT     SSH 중계로 개발 서버에 접속 (옵션: desk tunnel --help)
 desk install                    ~/.local/bin/desk·desk-ssh와 Claude Code·Codex·Antigravity·Agents 스킬 링크를 이 폴더로 연결
 desk update                     제어 세션이 없을 때 새 배포본을 즉시 확인·패치

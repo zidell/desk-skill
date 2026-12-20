@@ -129,6 +129,7 @@ def _validate_arguments(value: object) -> list[str]:
 def _run_request(entry: Path, arguments: list[str]) -> dict[str, object]:
     environment = os.environ.copy()
     environment["DESK_WINDOWS_INTERACTIVE"] = "1"
+    environment["DESK_OUTPUT_ROUTE"] = "windows-ssh"
     environment.pop("SSH_CONNECTION", None)
     environment.pop("SSH_CLIENT", None)
     runtime = STATE / "windows" / "Scripts" / "python.exe"
