@@ -91,18 +91,25 @@ function render(time) {
   const step=scenes.findLastIndex(s=>time>=s[0]);
   const [start,id,action]=scenes[step];
   const elapsed=time-start, end=scenes[step+1]?.[0]??18;
-  const scan=(elapsed-(step===0 ? .65 : .16))/.84;
+  // Keep panel messages, target selection and clicks on their original timeline.
+  const scanTime=elapsed-(step===0 ? .65 : .16);
+  const scan=scanTime/.84;
+  const sweepDuration=.28;
+  const progress=clamp(scanTime/sweepDuration);
   layout(step,time);
   const boxes=elements();
   const target=boxes.findIndex(el=>el.id===(id || 'search'));
-  const beam=90+674*scan;
-  $('#beam').style.cssText='top:'+beam+'px;opacity:'+(scan>=0&&scan<=1?1:0);
+  const frame=$('main').getBoundingClientRect();
+  const beam=frame.top+frame.height*progress;
+  $('#beam').style.cssText='top:'+beam+'px;opacity:'+(scanTime<0?0:clamp(1-(scanTime-sweepDuration)/.16));
   const selected=scan>1.25;
   $('#marks').innerHTML=boxes.map(({r,text},i)=>{
-    if(r.top>beam || (scan>1.75 && i!==target))return '';
+    const delay=sweepDuration*(r.top-frame.top)/frame.height;
+    const fadeIn=clamp((scanTime-delay)/.12);
+    if(!fadeIn || (scan>1.75 && i!==target))return '';
     const chosen=selected && i===target;
     const color=chosen?'#f58209':text?'#e7b900':'#1474ee';
-    const alpha=chosen?(step===5?clamp(17.3-time):1):clamp((1.75-scan)*3);
+    const alpha=fadeIn*(chosen?(step===5?clamp(17.3-time):1):clamp((1.75-scan)*3));
     return '<div class="box" style="--c:'+color+';left:'+(r.x-3)+'px;top:'+(r.y-3)+'px;width:'+(r.width+6)+'px;height:'+(r.height+6)+'px;opacity:'+alpha+'">'+(text?'':'<b>'+(i+1)+'</b>')+'</div>';
   }).join('');
   const move=clamp((time-end+1.06)/.9);
