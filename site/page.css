@@ -5,6 +5,7 @@ p, li { line-height:1.55; word-break:keep-all; overflow-wrap:anywhere }
 li + li { margin-top:.55em }
 hr { border:0; border-top:1px solid #aaa }
 pre { overflow:auto; padding:1em; background:#f2f4f7; line-height:1.7 }
-figure { margin:1.4em 0 }
+.platforms { font:600 .9em system-ui; color:#41576c; margin-bottom:.65em }
+figure { margin:0 0 1.4em }
 video { display:block; width:100%; height:auto; border-radius:8px }
 figcaption { margin-top:.8em; font-size:.94em; line-height:1.55; color:#414656 }
