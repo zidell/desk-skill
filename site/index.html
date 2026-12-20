@@ -4,13 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>desk-skill — AI 에이전트와 함께 데스크톱 작업하기</title>
-<meta name="description" content="Claude Code나 Codex에 일을 맡기면 AI가 내 컴퓨터에서 마우스와 키보드로 작업합니다. 그 과정을 화면에서 직접 지켜볼 수 있습니다.">
+<meta name="description" content="에이전트로 업무를 진행함에 있어서 내 컴퓨터의 제어권을 가져가서 직접 화면과 키보드/마우스를 제어합니다.">
 <link rel="canonical" href="https://zidell.github.io/desk-skill/">
 <link rel="icon" href="logo.svg">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://zidell.github.io/desk-skill/">
 <meta property="og:title" content="desk-skill — AI 에이전트와 함께 데스크톱 작업하기">
-<meta property="og:description" content="Claude Code나 Codex에 일을 맡기면 AI가 내 컴퓨터에서 마우스와 키보드로 작업합니다. 그 과정을 화면에서 직접 지켜볼 수 있습니다.">
+<meta property="og:description" content="에이전트로 업무를 진행함에 있어서 내 컴퓨터의 제어권을 가져가서 직접 화면과 키보드/마우스를 제어합니다.">
 <meta property="og:image" content="https://zidell.github.io/desk-skill/preview.png">
 <script type="application/ld+json">
 {"@context":"https://schema.org","@type":"SoftwareApplication","name":"desk-skill","applicationCategory":"ProductivityApplication","operatingSystem":"macOS, Windows, Linux","url":"https://zidell.github.io/desk-skill/","license":"https://github.com/zidell/desk-skill/blob/main/LICENSE","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"}}
@@ -22,26 +22,25 @@
 <nav><p>[ <a href="?lang=en" lang="en">English</a> | <a href="?lang=ko" lang="ko">한국어</a> | <a href="?lang=zh-CN" lang="zh-CN">中文</a> | <a href="?lang=ja" lang="ja">日本語</a> | <a href="?lang=es" lang="es">Español</a> ]</p></nav>
 <hr>
 <h1><img src="logo.svg" width="40" height="40" alt=""> desk-skill</h1>
-<p data-t="intro">Claude Code나 Codex에 일을 맡기면 AI가 내 컴퓨터에서 마우스와 키보드로 작업합니다. 그 과정을 화면에서 직접 지켜볼 수 있습니다.</p>
+<p data-t="intro">에이전트로 업무를 진행함에 있어서 내 컴퓨터의 제어권을 가져가서 직접 화면과 키보드/마우스를 제어합니다.</p>
 <p>Windows　·　macOS　·　Linux</p>
 <figure>
-<video width="1440" height="900" autoplay loop muted playsinline controls poster="preview.png" aria-describedby="caption">
+<video width="1440" height="900" autoplay loop muted playsinline controls poster="preview.png">
   <source src="desk.mp4" type="video/mp4">
   <a href="desk.mp4">desk-skill MP4</a>
 </video>
-<figcaption id="caption" data-t="watch">캘린더 알림은 그대로 두고 소리만 끄는 예시입니다. 파란 번호는 에이전트가 보는 항목이고 주황색은 다음에 클릭할 대상입니다.</figcaption>
 </figure>
 <hr>
-<h2 data-t="why">왜 만들었나요?</h2>
-<p data-t="story">더 빠른 화면 제어 도구도 있습니다. 하지만 개발 중인 화면을 클라우드 AI에 그대로 보내면 API 키나 비밀번호까지 함께 넘어갈 수 있습니다.</p>
-<p data-t="local">그래서 desk는 내 컴퓨터에서 OCR로 화면을 먼저 읽고, 감지한 민감한 정보를 글자와 이미지에서 가린 뒤 AI에 전달합니다.</p>
+<h2 data-t="why">개발동기</h2>
+<p data-t="story">자동화된 화면 제어도구들은 있지만 보안상 원치 않는 화면 혹은 시크릿 관련 텍스트가 AI 회사에 넘어가는 것을 우려합니다.</p>
+<p data-t="local">따라서 화면은 1차로 로컬 OCR을 이용해서 먼저 파악하고, 주요 정보들은 먼저 마스킹하고서야 AI 서버로 전달되는 방식으로 개발되었습니다.</p>
+<p data-t="safety">일부러 화면상에 드러나지 않은 작업들을 수행하지 않도록 했으며, 언제든지 의도치 않은 동작시 ESC를 눌러 중단을 시킬 수 있습니다.</p>
 <h2 data-t="how">사용 방법</h2>
 <p data-t="auto">화면 조작이 필요하면 에이전트가 desk를 자동으로 선택할 수 있습니다. 직접 지정하려면 “desk로”를 붙이세요.</p>
 <ul>
 <li data-t="form">“이 신청서에 배송지를 채워 줘. 제출은 내가 할게.”</li>
 <li data-t="settings">“desk로 화면을 공유할 때만 알림이 안 뜨게 설정해 줘.”</li>
 </ul>
-<p data-t="safety">작업을 지켜보다가 언제든 Esc를 한 번 누르거나 하단의 중지 버튼을 눌러 멈출 수 있습니다.</p>
 <h2 id="install" data-t="install">설치</h2>
 <p data-t="start">설치 후 새 대화에서 요청하세요. 처음에는 에이전트가 필요한 권한을 안내합니다.</p>
 <h3>Claude Code</h3>
