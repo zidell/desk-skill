@@ -86,8 +86,10 @@ function elements() {
   })).sort((a,b)=>key(a.r)-key(b.r)||a.r.x-b.r.x);
 }
 const positions=[[1070,676]];
+const clicks=[];
 for(const [step,[start,id]] of scenes.entries()) {
   layout(step,start);
+  if(id) clicks[step]='desk click-el '+(elements().findIndex(el=>el.id===id)+1);
   positions.push(id?center($('#'+id).getBoundingClientRect()):positions.at(-1));
 }
 function renderSettings(time) {
@@ -131,17 +133,38 @@ function renderSettings(time) {
   $('#panel strong').textContent=scan<1?reading:scan<1.25?result:message;
 }
 const introSeconds=4;
+const returnAt=introSeconds+18;
+const duration=returnAt+6;
+const calls=[
+  ['desk see','설정 창 인식'],
+  [clicks[0],'검색 필드 클릭'],
+  ['desk type "알림"','검색어 입력'],
+  [clicks[2],'검색 결과에서 알림 선택'],
+  [clicks[3],'캘린더 선택'],
+  [clicks[4],'알림 사운드 재생 끄기'],
+  ['desk see','알림 켜짐 · 소리 꺼짐 확인'],
+  ['desk end','화면 제어 종료']
+];
+$('#calls').innerHTML=calls.map(([cmd,detail])=>
+  '<div><b>✓</b> <code>'+cmd+'</code><span>'+detail+'</span></div>').join('');
+const answer='캘린더 알림은 그대로 두고 알림 소리만 껐습니다.';
 $('#request').textContent=request;
 function render(time) {
-  const transition=clamp((time-introSeconds+.35)/.35);
+  const elapsed=time-returnAt;
+  const finished=elapsed>=0;
+  const transition=finished?clamp(1-elapsed/.35):clamp((time-introSeconds+.35)/.35);
   const mix=transition*transition*(3-2*transition);
-  if(mix>0 || time===0) renderSettings(Math.max(0,time-introSeconds));
+  renderSettings(Math.min(returnAt-introSeconds,Math.max(0,time-introSeconds)));
   for(const node of document.querySelectorAll('header,main,#pointer,#panel')) {
     node.style.opacity=mix;
   }
   const terminal=$('#terminal');
   terminal.hidden=mix===1;
   if(!terminal.hidden) {
+    terminal.classList.toggle('finished',finished);
+    $('#history').hidden=!finished;
+    $('#answer span').textContent=answer.slice(0,Math.floor(clamp((elapsed-1.1)/1.2)*answer.length));
+    $('#answer').style.opacity=elapsed<1.1?0:1;
     terminal.style.opacity=1-mix;
     terminal.style.transform='translateY('+mix*28+'px)';
     $('#typed').textContent=request.slice(0,Math.floor(clamp((time-.25)/1.95)*request.length));

@@ -59,6 +59,14 @@ h2{font-size:19px;margin:24px 0 10px}
 #command{margin:52px 0 28px;padding:20px 0;border-block:1px solid #536071;font:600 34px/1.5 system-ui}
 #typed::after{content:"";display:inline-block;background:#81dfcb;width:15px;height:35px;vertical-align:middle;opacity:var(--blink)}
 #reply{font:26px/1.7 system-ui}
+#terminal.finished{top:72px}
+#terminal.finished section{padding:30px 54px;height:696px}
+.finished .hint{display:none}
+.finished #command{margin:16px 0;padding:13px 0}
+#calls{margin:18px 0;color:#c1cad6;font:24px/1.8 ui-monospace,monospace}
+#calls code{display:inline-block;width:395px;color:#d9e3f0;font:inherit}
+#calls span{font:23px system-ui;color:#adbdcd}
+#answer{border-top:1px solid #536071;padding-top:23px;font:600 29px/1.5 system-ui}
 </style>
 <svg id="land" width="1440" height="720" viewBox="0 0 1440 720">
 <path fill="#ffffff0d" d="M0 0L960 720H0Z"/>
@@ -80,7 +88,11 @@ h2{font-size:19px;margin:24px 0 10px}
     <div><b>~/projects/calendar</b>　$ claude</div>
     <div class="hint">Claude Code　·　~/projects/calendar</div>
     <div id="command"><b>❯</b>　<span id="typed"></span></div>
-    <div id="reply"><b>● desk</b>　설정에서 캘린더 알림 소리만 끌게요.</div>
+    <div id="reply"><b>●</b>　desk 스킬을 사용해 설정 창을 열었습니다.</div>
+    <div id="history" hidden>
+      <div id="calls"></div>
+      <div id="answer"><b>●</b>　<span></span></div>
+    </div>
   </section>
 </div>
 <script src="scene.js"></script>

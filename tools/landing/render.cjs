@@ -10,11 +10,11 @@ const {pathToFileURL} = require('node:url');
     const page = await browser.newPage({viewport:{width:1440,height:900}});
     await page.goto(pathToFileURL(__dirname+'/demo.html').href);
     const fps = 30;
-    const introFrames = fps * await page.evaluate(()=>introSeconds);
+    const [introFrames,totalFrames] = await page.evaluate(fps=>[introSeconds*fps,duration*fps],fps);
     const encoder = spawn('ffmpeg', ['-loglevel','error','-y','-f','image2pipe','-framerate',String(fps),'-i','-',
       '-c:v','libx264','-crf','16','-pix_fmt','yuv420p','-movflags','+faststart','site/desk.mp4'],{stdio:['pipe','ignore','inherit']});
     const exit = once(encoder,'close');
-    for(let frame=0;frame<introFrames+18*fps;frame++) {
+    for(let frame=0;frame<totalFrames;frame++) {
       await page.evaluate(t=>render(t),frame/fps);
       const png=await page.screenshot();
       if(frame===introFrames+47) require('node:fs').writeFileSync('site/preview.png',png);
