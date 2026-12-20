@@ -6,8 +6,6 @@
 *{box-sizing:border-box}
 body{margin:0;width:1440px;height:900px;overflow:hidden;font:21px system-ui,sans-serif;color:#222532;background:linear-gradient(130deg,#153c54,#277a8c 54%,#6ebfb9)}
 #land{position:absolute;bottom:0}
-header{height:90px;display:flex;align-items:center;justify-content:center;gap:18px;font-size:25px;color:white;font-weight:600}
-header b{font-size:20px;border-right:1px solid #fff7;padding-right:18px;color:#bcfcff}
 .right{float:right}
 aside,main{position:absolute;border-radius:11px;overflow:hidden;border:1px solid #0002;box-shadow:0 26px 60px #0c143952,0 2px 8px #0002}
 aside{background:#faf9f8;font-size:18px;line-height:2.3;color:#575d70}
@@ -16,7 +14,7 @@ aside div{padding:14px 24px;border-bottom:1px solid #ddd;background:white}
 #notes p{margin:20px 24px}
 #charts{right:34px;top:113px;width:730px;height:614px}
 #charts section{margin:26px;border:1px solid #e0e4f1;border-radius:14px;padding:18px;background:white}
-main{top:90px;left:185px;width:1070px;height:674px;background:#f7f7fa;display:flex;box-shadow:0 28px 75px #090e3866,0 0 0 1px #fff6}
+main{top:56px;left:185px;width:1070px;height:674px;background:#f7f7fa;display:flex;box-shadow:0 28px 75px #090e3866,0 0 0 1px #fff6}
 nav{background:#f0f4f7;width:323px;flex:none;padding:0 15px;border-right:1px solid #0002}
 .heading{height:64px;display:flex;align-items:center;gap:12px;padding-left:10px;font-size:23px;font-weight:700}
 .tools{display:flex;gap:20px;margin-left:auto;font-size:24px;color:#53687b;font-weight:400}
@@ -51,29 +49,28 @@ h2{font-size:19px;margin:24px 0 10px}
 .box{border:2px solid var(--c);background:color-mix(in srgb,var(--c) 9%,transparent);border-radius:5px}
 .box b{position:absolute;top:-15px;left:-2px;font:bold 17px/22px system-ui;padding:0 6px;border-radius:5px;color:white;background:var(--c);box-shadow:0 1px 3px #0013}
 #beam{left:185px;width:1070px;height:3px;background:#33e6f2;box-shadow:0 0 13px 3px #00e5ff99}
-#terminal{position:absolute;inset:145px 166px auto;background:#141920;color:#eef2f8;border:1px solid #424e5c;border-radius:12px;box-shadow:0 28px 80px #06152488;font:29px/1.6 ui-monospace,monospace;overflow:hidden}
-#terminal .title{background:#29303a;color:#d6dee9;text-align:center;font-size:21px;line-height:58px}
-#terminal section{padding:44px 54px;height:480px}
+#terminal{position:absolute;inset:226px 246px auto;background:#141920;color:#eef2f8;border:1px solid #424e5c;border-radius:12px;box-shadow:0 28px 80px #06152488;font:21px/1.6 ui-monospace,monospace;overflow:hidden}
+#terminal .title{background:#29303a;color:#d6dee9;text-align:center;font-size:17px;line-height:46px}
+#terminal section{padding:34px 40px;height:370px}
 #terminal b{color:#81dfcb}
-#terminal .hint{color:#a9b7ca;font-size:23px}
-#command{margin:52px 0 28px;padding:20px 0;border-block:1px solid #536071;font:600 34px/1.5 system-ui}
-#typed::after{content:"";display:inline-block;background:#81dfcb;width:15px;height:35px;vertical-align:middle;opacity:var(--blink)}
-#reply{font:26px/1.7 system-ui}
-#terminal.finished{top:72px}
-#terminal.finished section{padding:30px 54px;height:696px}
+#terminal .hint{color:#a9b7ca;font-size:18px}
+#command{margin:36px 0 22px;padding:14px 0;border-block:1px solid #536071;font:500 24px/1.5 system-ui}
+#typed::after{content:"";display:inline-block;background:#81dfcb;width:11px;height:25px;vertical-align:middle;opacity:var(--blink)}
+#reply{font:21px/1.7 system-ui}
+#terminal.finished{top:122px}
+#terminal.finished section{padding:28px 40px;height:590px}
 .finished .hint{display:none}
 .finished #command{margin:16px 0;padding:13px 0}
-#calls{margin:18px 0;color:#c1cad6;font:24px/1.8 ui-monospace,monospace}
-#calls code{display:inline-block;width:395px;color:#d9e3f0;font:inherit}
-#calls span{font:23px system-ui;color:#adbdcd}
-#answer{border-top:1px solid #536071;padding-top:23px;font:600 29px/1.5 system-ui}
+#calls{margin:18px 0;color:#c1cad6;font:19px/1.8 ui-monospace,monospace}
+#calls code{display:inline-block;width:318px;color:#d9e3f0;font:inherit}
+#calls span{font:19px system-ui;color:#adbdcd}
+#answer{border-top:1px solid #536071;padding-top:23px;font:500 22px/1.5 system-ui}
 </style>
 <svg id="land" width="1440" height="720" viewBox="0 0 1440 720">
 <path fill="#ffffff0d" d="M0 0L960 720H0Z"/>
 <path fill="#0b305c40" d="M0 550L1440 120V720H0Z"/>
 <path fill="#0d25485c" d="M0 470L1440 720H0Z"/>
 </svg>
-<header><b>desk-skill</b><span id="request"></span></header>
 <aside id="notes"><div>▤　메모</div><p><b>내 폴더</b><br>▤　모든 메모<br>▤　업무<br>▤　프로젝트<br>▤　회의록<br>▤　아이디어<br><br><b>태그</b><br>　#디자인<br>　#리서치</p></aside>
 <aside id="charts"><div>프로젝트 개요 <span class="right">＋　 ↗　 ⋯</span></div><section><span class="right">지난 30일 ⌄</span>방문자 추이
 <svg width="624" height="167"><path fill="#deedff" stroke="#4285f6" stroke-width="4" d="M0 165 240 80 410 110 480 60 525 92 560 51 586 74 624 22V175H0"/></svg></section>

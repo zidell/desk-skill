@@ -148,14 +148,13 @@ const calls=[
 $('#calls').innerHTML=calls.map(([cmd,detail])=>
   '<div><b>✓</b> <code>'+cmd+'</code><span>'+detail+'</span></div>').join('');
 const answer='캘린더 알림은 그대로 두고 알림 소리만 껐습니다.';
-$('#request').textContent=request;
 function render(time) {
   const elapsed=time-returnAt;
   const finished=elapsed>=0;
   const transition=finished?clamp(1-elapsed/.35):clamp((time-introSeconds+.35)/.35);
   const mix=transition*transition*(3-2*transition);
   renderSettings(Math.min(returnAt-introSeconds,Math.max(0,time-introSeconds)));
-  for(const node of document.querySelectorAll('header,main,#pointer,#panel')) {
+  for(const node of document.querySelectorAll('main,#pointer,#panel')) {
     node.style.opacity=mix;
   }
   const terminal=$('#terminal');
