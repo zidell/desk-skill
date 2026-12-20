@@ -25,7 +25,9 @@ const translations = {
     custom: "Edit or remove default masking rules and add your own for details such as customer IDs or project names.",
     cautions: "Before you start",
     watch: "Only use desk when you can watch the agent and press ESC to stop it immediately.",
-    limits: "OCR can misread text, and some details may fall outside your rules. Hide anything you cannot share with the AI before you start."
+    limits: "Sensitive information that doesn’t match your masking rules may reach the LLM unmasked.",
+    personalRules: "You can add or edit your own patterns.",
+    ocrLimits: "If OCR misses or misreads text, sensitive information may remain visible in screenshots sent to the LLM."
   },
   'zh-CN': {
     title: "注重隐私保护的 AI 桌面控制技能",
@@ -53,7 +55,9 @@ const translations = {
     custom: "可以修改或删除默认遮盖规则，也可以添加客户编号、项目名称等自定义规则。",
     cautions: "注意事项",
     watch: "请仅在能随时观察操作并按 ESC 立即停止时使用 desk。",
-    limits: "OCR 可能误读文字，规则也可能漏掉敏感信息。开始前请先隐藏不能与 AI 分享的内容。"
+    limits: "不符合当前遮盖规则的敏感信息可能会原样发送给大语言模型（LLM）。",
+    personalRules: "你可以自行添加或修改需要遮盖的匹配模式。",
+    ocrLimits: "如果 OCR 漏识或误读文字，发送给大语言模型的截图中可能仍会显示敏感信息。"
   },
   ja: {
     title: "プライバシーを重視した AI デスクトップ操作スキル",
@@ -81,7 +85,9 @@ const translations = {
     custom: "標準のマスキングルールを編集・削除し、顧客番号やプロジェクト名などを追加できます。",
     cautions: "注意事項",
     watch: "操作を見守り、必要なときに ESC ですぐに停止できる状況でのみ使用してください。",
-    limits: "OCR の誤認識やルールの対象外の情報が原因で、機密情報がそのまま AI に送信されることがあります。共有できない情報は事前に画面から隠してください。"
+    limits: "マスキングルールに一致しない機密情報は、そのまま LLM に送信されることがあります。",
+    personalRules: "マスキング対象のパターンは自分で追加・編集できます。",
+    ocrLimits: "OCR が文字を読み取れなかったり誤認識したりすると、機密情報がスクリーンショットに表示されたまま LLM に送信されることがあります。"
   },
   es: {
     title: "Control de escritorio para agentes de IA con prioridad en la privacidad",
@@ -109,7 +115,9 @@ const translations = {
     custom: "Puedes editar o eliminar las reglas predeterminadas y añadir otras para ocultar números de cliente o nombres de proyectos.",
     cautions: "Precauciones",
     watch: "Usa desk solo cuando puedas supervisar las acciones y detenerlas de inmediato con ESC.",
-    limits: "El OCR puede leer mal el texto y las reglas pueden pasar por alto datos sensibles. Antes de empezar, oculta lo que no quieras compartir con la IA."
+    limits: "La información sensible que no coincida con tus reglas de enmascaramiento puede llegar al modelo de lenguaje (LLM) sin ocultar.",
+    personalRules: "Puedes añadir o editar tus propios patrones.",
+    ocrLimits: "Si el OCR omite texto o lo lee mal, las capturas de pantalla enviadas al LLM pueden mostrar información sensible."
   },
   ko: {}
 };
