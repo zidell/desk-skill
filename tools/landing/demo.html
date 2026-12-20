@@ -51,13 +51,21 @@ h2{font-size:19px;margin:24px 0 10px}
 .box{border:2px solid var(--c);background:color-mix(in srgb,var(--c) 9%,transparent);border-radius:5px}
 .box b{position:absolute;top:-15px;left:-2px;font:bold 17px/22px system-ui;padding:0 6px;border-radius:5px;color:white;background:var(--c);box-shadow:0 1px 3px #0013}
 #beam{left:185px;width:1070px;height:3px;background:#33e6f2;box-shadow:0 0 13px 3px #00e5ff99}
+#terminal{position:absolute;inset:145px 166px auto;background:#141920;color:#eef2f8;border:1px solid #424e5c;border-radius:12px;box-shadow:0 28px 80px #06152488;font:29px/1.6 ui-monospace,monospace;overflow:hidden}
+#terminal .title{background:#29303a;color:#d6dee9;text-align:center;font-size:21px;line-height:58px}
+#terminal section{padding:44px 54px;height:480px}
+#terminal b{color:#81dfcb}
+#terminal .hint{color:#a9b7ca;font-size:23px}
+#command{margin:52px 0 28px;padding:20px 0;border-block:1px solid #536071;font:600 34px/1.5 system-ui}
+#typed::after{content:"";display:inline-block;background:#81dfcb;width:15px;height:35px;vertical-align:middle;opacity:var(--blink)}
+#reply{font:26px/1.7 system-ui}
 </style>
 <svg id="land" width="1440" height="720" viewBox="0 0 1440 720">
 <path fill="#ffffff0d" d="M0 0L960 720H0Z"/>
 <path fill="#0b305c40" d="M0 550L1440 120V720H0Z"/>
 <path fill="#0d25485c" d="M0 470L1440 720H0Z"/>
 </svg>
-<header><b>desk-skill</b>캘린더 알림은 그대로 두고 소리만 꺼줘</header>
+<header><b>desk-skill</b><span id="request"></span></header>
 <aside id="notes"><div>▤　메모</div><p><b>내 폴더</b><br>▤　모든 메모<br>▤　업무<br>▤　프로젝트<br>▤　회의록<br>▤　아이디어<br><br><b>태그</b><br>　#디자인<br>　#리서치</p></aside>
 <aside id="charts"><div>프로젝트 개요 <span class="right">＋　 ↗　 ⋯</span></div><section><span class="right">지난 30일 ⌄</span>방문자 추이
 <svg width="624" height="167"><path fill="#deedff" stroke="#4285f6" stroke-width="4" d="M0 165 240 80 410 110 480 60 525 92 560 51 586 74 624 22V175H0"/></svg></section>
@@ -66,5 +74,14 @@ h2{font-size:19px;margin:24px 0 10px}
 <div id="marks"></div><div id="beam"></div><div id="pulse"></div>
 <svg id="pointer" width="38" height="46" viewBox="0 0 38 46"><path d="M2 2 34 25 20 26 28 40 20 44 12 29 2 39Z" stroke="white" stroke-width="3" stroke-linejoin="round"/></svg>
 <div id="panel"><div><small></small><strong></strong></div><b>중지 (ESC)</b></div>
+<div id="terminal">
+  <div class="title">Terminal　—　~/projects/calendar</div>
+  <section>
+    <div><b>~/projects/calendar</b>　$ claude</div>
+    <div class="hint">Claude Code　·　~/projects/calendar</div>
+    <div id="command"><b>❯</b>　<span id="typed"></span></div>
+    <div id="reply"><b>● desk</b>　설정에서 캘린더 알림 소리만 끌게요.</div>
+  </section>
+</div>
 <script src="scene.js"></script>
 </html>

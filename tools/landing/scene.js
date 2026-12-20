@@ -90,7 +90,7 @@ for(const [step,[start,id]] of scenes.entries()) {
   layout(step,start);
   positions.push(id?center($('#'+id).getBoundingClientRect()):positions.at(-1));
 }
-function render(time) {
+function renderSettings(time) {
   const step=scenes.findLastIndex(s=>time>=s[0]);
   const [start,id,action]=scenes[step];
   const elapsed=time-start, end=scenes[step+1]?.[0]??18;
@@ -129,5 +129,24 @@ function render(time) {
   const message=step===5? action : (id?'#'+(target+1)+'　':'')+action;
   $('#panel small').textContent=scan<1?previous:scan<1.25?reading:step===5?request:result;
   $('#panel strong').textContent=scan<1?reading:scan<1.25?result:message;
+}
+const introSeconds=4;
+$('#request').textContent=request;
+function render(time) {
+  const transition=clamp((time-introSeconds+.35)/.35);
+  const mix=transition*transition*(3-2*transition);
+  if(mix>0 || time===0) renderSettings(Math.max(0,time-introSeconds));
+  for(const node of document.querySelectorAll('header,main,#pointer,#panel')) {
+    node.style.opacity=mix;
+  }
+  const terminal=$('#terminal');
+  terminal.hidden=mix===1;
+  if(!terminal.hidden) {
+    terminal.style.opacity=1-mix;
+    terminal.style.transform='translateY('+mix*28+'px)';
+    $('#typed').textContent=request.slice(0,Math.floor(clamp((time-.25)/1.95)*request.length));
+    $('#typed').style.setProperty('--blink',time<2.55 && (time>.25 || time<.15)?1:0);
+    $('#reply').style.opacity=clamp((time-2.55)/.16);
+  }
 }
 render(0);
