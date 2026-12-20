@@ -3,7 +3,7 @@ const translations = {
     title: 'Work with your AI agent on your desktop',
     intro: '“Use desk to silence Calendar alerts but keep the notifications on.” Ask Claude Code or Codex, and desk finds the setting in the window in front of you and uses your mouse and keyboard to change it.',
     watch: 'This simulation shows desk reading the foreground window, clicking the search field and typing “Notifications.” After each change it reads the window again to choose the next target. Blue numbers show the agent’s view. Orange marks the selected target.',
-    how: 'How to use desk',
+    how: 'How to use desk-skill',
     start: 'After installation, start a new chat and try “Use desk to open the PDF I downloaded yesterday.” On first use, your agent checks the setup and guides you through permissions.',
     local: 'Screen recognition runs on your computer. Your agent and its model API receive text and images with sensitive details masked. Masking can miss some information.',
     safety: 'Press Esc once or click Stop to interrupt desk. Sign in and verify your identity yourself. Agents can make mistakes. Stay at your computer and never run desk unattended.',
@@ -33,7 +33,7 @@ const translations = {
     title: 'Trabaja con tu agente de IA en el escritorio',
     intro: 'Pide a Claude Code o Codex que use desk para silenciar los avisos del calendario sin desactivar las notificaciones. desk busca el ajuste en la ventana que tienes delante y lo cambia con el ratón y el teclado.',
     watch: 'En esta simulación, desk lee la ventana activa, hace clic en el buscador y escribe «Notificaciones». Tras cada cambio vuelve a leer la ventana para elegir el siguiente elemento. Los números azules muestran lo que ve el agente. El naranja indica el elemento elegido.',
-    how: 'Cómo usar desk',
+    how: 'Cómo usar desk-skill',
     start: 'Tras la instalación, abre un chat nuevo y prueba a decir «Usa desk para abrir el PDF que descargué ayer». La primera vez, el agente revisará el entorno y te indicará qué permisos necesita.',
     local: 'La pantalla se analiza en tu equipo. El agente y la API del modelo reciben texto e imágenes con los datos sensibles ocultos. Algunos datos pueden quedar visibles.',
     safety: 'Pulsa Esc una vez o haz clic en Detener para parar. Inicia sesión y verifica tu identidad personalmente. El agente puede cometer errores. Supervisa sus acciones y nunca dejes que desk funcione sin supervisión.',
@@ -49,7 +49,7 @@ const t = translations[lang];
 document.documentElement.lang = lang;
 document.querySelector('nav a[lang="' + lang + '"]').setAttribute('aria-current', 'page');
 if (lang !== 'ko') {
-  document.title = 'desk — ' + t.title;
+  document.title = 'desk-skill — ' + t.title;
   document.querySelector('meta[name="description"]').content = t.intro;
   for (const element of document.querySelectorAll('[data-t]')) {
     element.textContent = t[element.dataset.t];
