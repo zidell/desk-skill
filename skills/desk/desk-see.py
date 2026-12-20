@@ -307,7 +307,8 @@ def serve_pipe(endpoint, weights):
 
 # ── redaction ───────────────────────────────────────────────────────────────────────────────────
 # Screen text goes to the agent (and its model API). Common secret shapes are partly masked with *
-# before any text leaves this machine: the middle is hidden, the head and tail stay to tell which one it is. Email addresses
+# before any text leaves this machine: the middle is hidden, the head and tail stay to tell which one it is.
+# Resident numbers hide the last six digits. Email addresses
 # are left alone. Images handed to the agent get the same spans painted over (redact_image).
 
 def _keep(s, head, tail=0):
@@ -459,7 +460,6 @@ _FORMATTERS = {
     "prefix": lambda m: m[1] + _keep(m[2], 4, 4),
     "telegram": lambda m: _keep(m[0], 4, 4),
     "google": lambda m: m[1] + _keep(m[2], 2, 4),
-    "resident": lambda m: _keep(m[0], 7),
     "license": lambda m: _keep(m[0], 4, 2),
     "phone": lambda m: _keep(m[0], 4 if m[0].startswith("+") else 3, 4),
     "card": lambda m: _keep(m[0], 4, 4),
@@ -474,7 +474,7 @@ _FORMATTERS = {
 }
 
 
-Rules = namedtuple("Rules", "path plain credentials parameters userinfo full")
+Rules = namedtuple("Rules", "path plain credentials parameters userinfo full resident")
 
 
 def _load_rules():
@@ -489,7 +489,7 @@ def _load_rules():
         data = json.loads(path.read_text(encoding="utf-8-sig"))
         if not isinstance(data, dict) or set(data) != {"rules"} or not isinstance(data["rules"], list):
             raise ValueError
-        plain, credentials, parameters, userinfo, full = [], [], [], [], []
+        plain, credentials, parameters, userinfo, full, resident = [], [], [], [], [], []
         for i, rule in enumerate(data["rules"], 1):
             where = f" rules[{i-1}]"
             if not isinstance(rule, dict) or rule.keys() - {"name", "regex", "literal", "mask"}:
@@ -505,6 +505,8 @@ def _load_rules():
                 raise ValueError
             if mask == "full":
                 full.append(rx)
+            elif mask == "resident":
+                resident.append(rx)
             elif mask == "parameter":
                 parameters.append(rx)
             elif mask == "userinfo":
@@ -515,7 +517,7 @@ def _load_rules():
                 plain.append((rx, mask))
                 if mask in ("jwt", "prefix", "telegram", "google"):
                     credentials.append((rx, _FORMATTERS[mask]))
-        return Rules(path, plain, credentials, parameters, userinfo, full)
+        return Rules(path, plain, credentials, parameters, userinfo, full, resident)
     except (OSError, ValueError, TypeError, re.error, OverflowError, RecursionError):
         raise SystemExit(f"desk: 마스킹 설정 오류 {path}{where} — JSON 형식과 정규식을 확인하세요.") from None
 
@@ -555,6 +557,14 @@ def _mask_full(original, masked):
             masked[a:b] = "*" * (b - a)
 
 
+def _mask_resident(original, masked):
+    # By shape alone, also on the original: URL handling and earlier masks cannot expose the suffix.
+    for rx in _rules().resident:
+        for match in rx.finditer(original):
+            for i in [i for i in range(*match.span()) if original[i].isdigit()][-6:]:
+                masked[i] = "*"
+
+
 def redact(text, app_context=False):
     if not text:
         return text
@@ -571,6 +581,7 @@ def redact(text, app_context=False):
     if len(result) != len(text):
         raise SystemExit("desk: 마스킹 규칙의 캡처 그룹을 확인하세요.")
     _mask_full(text, result)
+    _mask_resident(text, result)
     return "".join(result)
 
 
@@ -602,6 +613,8 @@ def _mask_fragments(rows, masked):
             joined = sep.join(rows[i][1] for i in indices)
             chars = list(joined)
             _mask_full(joined, chars)
+            if sep:  # without a space, digits of unrelated boxes would join into one number
+                _mask_resident(joined, chars)
             offset = 0
             for i in indices:
                 size = len(masked[i])
@@ -675,13 +688,13 @@ def redact_rows(rows, labels=None):
                 segment = result[offset:offset + size]
                 masked[i] = "".join("*" if b == "*" else a for a, b in zip(masked[i], segment))
                 offset += size + 1
-    if rules.full:
+    if rules.full or rules.resident:
         _mask_fragments(rows, masked)
     return masked
 
 
 def redact_rects(rows, *, whole_lines=False):
-    """Screen-point rectangles over the hidden middle of each OCR line that redact() changes.
+    """Screen-point rectangles over hidden spans of each OCR line that redact() changes.
 
     rows: [(box [x, y, w, h] in screen points, text)]. redact() keeps the length, so the hidden
     characters' share of the line gives their span; half a character of padding covers glyph width."""

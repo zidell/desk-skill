@@ -51,6 +51,14 @@ class UserRedactionTests(unittest.TestCase):
         self.assertEqual(self.see.redact("https://example.org/CUST-123456 사내.기획 사내A기획 01012345678"),
                          "https://example.org/*********** ***** 사내A기획 ***********")
 
+    def test_resident_rule_can_be_deleted(self):
+        rules = json.loads(self.see.DEFAULT_RULES.read_text(encoding="utf-8"))["rules"]
+        rows = [([0, 0, 60, 16], "999999"), ([72, 0, 70, 16], "9000000")]
+        self.assertEqual(self.see.redact("999999-9000000"), "999999-9******")
+        self.write([r for r in rules if r["mask"] != "resident"])
+        self.assertEqual(self.see.redact("999999-9000000"), "999999-9000000")
+        self.assertEqual(self.see.redact_rows(rows), ["999999", "9000000"])
+
     def test_split_and_image(self):
         from PIL import Image
         self.write([{"literal": "프로젝트 오로라"}, {"regex": "CUST-[0-9]{6}"}])

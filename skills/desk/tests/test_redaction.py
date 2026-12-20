@@ -15,6 +15,42 @@ spec.loader.exec_module(see)
 
 
 class RedactionTests(unittest.TestCase):
+    def test_resident_numbers(self):
+        for prefix in ("900101", "999999"):
+            for sep in ("", "-", " - ", "–", " "):
+                for digit in "0123456789":
+                    head = prefix + sep + digit
+                    for label in ("", "주민번호 ", "https://example.org/?id="):
+                        text = label + head + "000000"
+                        self.assertEqual(see.redact(text), label + head + "******")
+                    rows = [([0, 0, len(head + "000000") * 10, 12], head + "000000")]
+                    self.assertEqual(see.redact_rects(rows), [[len(head) * 10 - 5, -2, 70, 16]])
+        for text in ("9" * 12, "9" * 14, "999999-90000000", "9999999-9000000"):
+            self.assertEqual(see.redact(text), text)
+        self.assertEqual(see.redact("token=9999999000000"), "token=999**********")
+
+    def test_resident_image(self):
+        from PIL import Image
+        for sep in ("-", ""):
+            text = "999999" + sep + "9000000"
+            width = len(text) * 20
+            image = Image.new("RGB", (width, 30), "white")
+            rows = [([0, 0, width, 30], text)]
+            see.paint_redactions(image, see.redact_rects(rows), 0, 0, width)
+            # The usual half-character safety margin extends into the preceding digit.
+            self.assertEqual([image.getpixel((x, 15))[0] for x in range(width)],
+                             [255] * (width - 130) + [48] * 130)
+
+    def test_split_resident_number(self):
+        left = ([0, 0, 60, 16], "999999")
+        dash = ([62, 0, 8, 16], "-")
+        right = ([72, 0, 70, 16], "9000000")
+        for rows in ([right, left], [right, dash, left], [right, (left[0], "999999-")]):
+            self.assertEqual(see.redact_rows(rows)[0], "9******")
+            self.assertEqual(see.redact_rects(rows), [[77, -2, 70, 20]])
+        for x, y in ((72, 25), (200, 0)):
+            self.assertFalse(see.redact_rects([left, ([x, y, 70, 16], right[1])]))
+
     def test_punctuation_pairs(self):
         for a, b in itertools.product(string.punctuation, repeat=2):
             for label in ("password=", "비밀번호: "):
