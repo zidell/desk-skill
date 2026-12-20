@@ -5,21 +5,6 @@ p, li { line-height:1.55; word-break:keep-all; overflow-wrap:anywhere }
 li + li { margin-top:.55em }
 hr { border:0; border-top:1px solid #aaa }
 pre { overflow:auto; padding:1em; background:#f2f4f7; line-height:1.7 }
-figure { margin:1.4em 0; padding:8% 5% 4%; background:linear-gradient(135deg,#c7efff,#90affb 55%,#4b63be); font:16px system-ui; border-radius:10px }
-.window { position:relative; width:min(100%,430px); margin:auto; background:#fafbff; border-radius:14px; box-shadow:0 12px 32px #14286044; transition:background .3s,color .3s }
-.bar { text-align:center; padding:.85em; font-weight:600; border-bottom:1px solid #8591aa55 }
-.row { padding:2em 9%; display:flex; align-items:center; justify-content:space-between }
-.switch { width:48px; height:28px; border-radius:20px; background:#9ba4b2 }
-.switch::before { content:""; display:block; margin:3px; width:22px; height:22px; border-radius:50%; background:white; transition:transform .2s }
-.pointer { position:absolute; top:50%; left:27%; width:27px }
-.moving .pointer { top:calc(75% - 5px); left:calc(91% - 22px); transition:top 1.2s,left 1.2s }
-.moving .switch { outline:2px solid #1867e3; outline-offset:4px }
-.on .window { background:#212838; color:white }
-.on .switch { background:#2680ff; outline:none }
-.on .switch::before { transform:translateX(20px) }
-figcaption { background:#151a26; color:white; display:flex; align-items:center; gap:.75em; margin:9% auto 0; padding:10px 14px; border-radius:12px; max-width:450px; font-size:14px }
-figcaption b { color:#99dcff }
-button { margin-left:auto; flex:none; cursor:pointer; font:inherit; border:0; border-radius:7px; padding:.55em .8em; background:white; color:#143896 }
-.running button { background:#ffdfdf; color:#91151d }
-@media (max-width:450px) { figcaption b { display:none } figure { font-size:14px } }
-@media (prefers-reduced-motion:reduce) { figure * , .moving .pointer, .switch::before { transition:none } }
+figure { margin:1.4em 0 }
+video { display:block; width:100%; height:auto; border-radius:8px }
+figcaption { margin-top:.8em; font-size:.94em; line-height:1.55; color:#414656 }

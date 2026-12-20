@@ -22,22 +22,20 @@
 <nav><p>[ <a href="?lang=en" lang="en">English</a> | <a href="?lang=ko" lang="ko">한국어</a> | <a href="?lang=zh-CN" lang="zh-CN">中文</a> | <a href="?lang=ja" lang="ja">日本語</a> | <a href="?lang=es" lang="es">Español</a> ]</p></nav>
 <hr>
 <h1><img src="logo.svg" width="40" height="40" alt=""> desk</h1>
-<p data-t="intro">“desk로 시스템 설정에서 다크 모드 켜줘.” Claude Code나 Codex에 이렇게 부탁하면, desk가 지금 보고 있는 화면을 읽고 마우스와 키보드로 작업합니다.</p>
-<p data-t="watch">커서가 어디로 가는지 지켜보세요. 언제든 Esc를 한 번 누르거나 하단의 중지 버튼을 누르면 멈춥니다.</p>
+<p data-t="intro">“desk로 캘린더 알림은 그대로 두고 소리만 꺼줘.” Claude Code나 Codex에 이렇게 부탁하면, desk가 지금 보고 있는 창에서 설정을 찾아 마우스와 키보드로 작업합니다.</p>
 <figure>
-  <div class="window">
-    <div class="bar" data-t="settings">시스템 설정</div>
-    <div class="row"><strong data-t="dark">다크 모드</strong><span class="switch"></span></div>
-    <svg class="pointer" viewBox="0 0 32 36" aria-hidden="true"><path fill="#141722" stroke="white" stroke-width="2" stroke-linejoin="round" d="M2 2 29 15 17 17 25 29 19 33 11 21 4 30Z"/></svg>
-  </div>
-  <figcaption><b>desk</b><span id="status" aria-live="polite" data-t="demo">모의 데모</span><button hidden data-t="play">데모 시작</button></figcaption>
+<video width="1440" height="900" autoplay loop muted playsinline controls poster="preview.png" aria-describedby="caption">
+  <source src="desk.mp4" type="video/mp4">
+  <a href="desk.mp4">desk MP4</a>
+</video>
+<figcaption id="caption" data-t="watch">동작을 재현한 영상입니다. 앞쪽 창을 읽고, 검색칸을 클릭해 ‘알림’을 입력합니다. 화면이 바뀔 때마다 다시 읽고 다음 대상을 고릅니다. 파란 번호는 에이전트가 보는 그림에서 가져온 표시이고, 주황색은 선택한 대상입니다.</figcaption>
 </figure>
 <hr>
 <h2 data-t="how">사용 방법</h2>
 <ul>
 <li data-t="start">설치 후 새 대화에서 “desk로 다운로드 폴더에서 어제 받은 PDF 열어줘”처럼 요청하세요. 처음에는 에이전트가 실행 환경을 점검하고 필요한 권한을 안내합니다.</li>
 <li data-t="local">화면 인식은 내 컴퓨터에서 이루어집니다. 에이전트와 모델 API에는 민감한 정보를 가린 글자와 그림이 전달됩니다. 일부 정보는 가려지지 않을 수 있습니다.</li>
-<li data-t="safety">로그인과 본인 인증은 직접 하세요. 에이전트가 잘못 조작할 수 있으니 자리를 지키고, 무인 자동화에는 사용하지 마세요.</li>
+<li data-t="safety">Esc를 한 번 누르거나 하단의 중지 버튼으로 멈출 수 있습니다. 로그인과 본인 인증은 직접 하세요. 에이전트가 잘못 조작할 수 있으니 자리를 지키고, 무인 자동화에는 사용하지 마세요.</li>
 </ul>
 <h2 id="install" data-t="install">설치</h2>
 <h3>Claude Code</h3>
