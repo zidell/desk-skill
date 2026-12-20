@@ -7,6 +7,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 command = sys.argv[2] if sys.argv[1:2] == ["-q"] and len(sys.argv) > 2 else (sys.argv[1] if len(sys.argv) > 1 else "")
+if command == "tunnel":
+    if sys.platform == "win32":
+        sys.exit("desk tunnel: macOS·Linux 클라이언트에서만 사용할 수 있습니다")
+    os.execv(sys.executable, [sys.executable, str(ROOT / "desk-tunnel.py"), "--connect", *sys.argv[3 if sys.argv[1] == "-q" else 2:]])
 if sys.platform == "win32":
     sys.path.insert(0, str(ROOT / "windows"))
     import desk_ssh

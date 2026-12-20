@@ -265,12 +265,13 @@ class UpdateTests(unittest.TestCase):
 
     def test_codex_updates_through_host_and_moves_runtime_links(self):
         previous, current, listing, installed = self.codex_fixture()
-        link = self.base / ".agents/skills/desk"
-        link.parent.mkdir(parents=True)
-        if sys.platform == "win32":
-            update.run(["cmd", "/c", "mklink", "/J", link, previous])
-        else:
-            link.symlink_to(previous, target_is_directory=True)
+        links = [self.base / path for path in (".agents/skills/desk", ".gemini/config/skills/desk")]
+        for link in links:
+            link.parent.mkdir(parents=True)
+            if sys.platform == "win32":
+                update.run(["cmd", "/c", "mklink", "/J", link, previous])
+            else:
+                link.symlink_to(previous, target_is_directory=True)
         with patch.object(Path, "home", return_value=self.base), patch.object(update.shutil, "which", return_value="codex"), patch.object(update, "release_files", return_value=tree("1.0.0")), patch.object(update, "run", side_effect=[listing, "{}", installed, ""] if sys.platform == "win32" else [listing, "{}", installed]) as cli:
             # Keep junction creation real while the Codex CLI responses are fixtures.
             real_run = update.run.side_effect
@@ -281,7 +282,8 @@ class UpdateTests(unittest.TestCase):
             cli.side_effect = invoke
             with contextlib.redirect_stdout(self.output): result = update.plugin_update(previous, "1.0.1")
         self.assertEqual(result, (current, False))
-        self.assertEqual(link.resolve(), current.resolve())
+        for link in links:
+            self.assertEqual(link.resolve(), current.resolve())
         commands = [c.args[0] for c in cli.call_args_list if c.args[0][0] == "codex"]
         self.assertEqual(commands[1][1:4], ["plugin", "marketplace", "upgrade"])
         self.assertEqual(commands[2][1:3], ["plugin", "add"])

@@ -45,7 +45,7 @@ def is_plugin():
     return any(parts[i]=="plugins" and parts[i+1] in ("cache","marketplaces") for i in range(len(parts)-1))
 
 
-SKILL_DIRS=(".claude/skills",".codex/skills",".agents/skills")
+SKILL_DIRS=(".claude/skills",".codex/skills",".agents/skills",".gemini/config/skills")
 
 
 def skill_links():

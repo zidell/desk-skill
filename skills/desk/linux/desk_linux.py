@@ -798,6 +798,7 @@ desk click|dclick|rclick X Y | click-el N [--force] | click-text '이름' [N] [-
 desk key primary+l | type '텍스트' | move X Y | drag X Y X2 Y2
 desk scroll X Y up|down|left|right [N] | find '글자' | wait-for '글자' [초] [--gone]
 desk touch-scroll X Y up|down|left|right DELTA [MS] : KDE Wayland 트랙패드 스크롤
+desk tunnel SERVER /PROJECT : SSH 중계로 개발 서버에 접속 (옵션: desk tunnel --help)
 desk windows | open --id 창ID | open 앱.desktop|URL|파일 | handoff '안내' [초] | wait 초 | log [N]
 desk -q 명령 … : 중간 입력 뒤 결과 캡처 생략. 다음 좌표 클릭 전 새 see/shot 필요.
 Linux: KDE Wayland / X11 자동 선택. KDE 캡처는 Spectacle, 패널은 LayerShellQt.

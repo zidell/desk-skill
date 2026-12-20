@@ -152,7 +152,7 @@ def auto(args):
 def client(args):
     route = current_route()
     if route is None:
-        raise ValueError("이 프로젝트에 연결된 클라이언트가 없습니다. 클라이언트에서 vs/wh로 다시 접속하세요")
+        raise ValueError("이 프로젝트에 연결된 클라이언트가 없습니다. 클라이언트에서 desk tunnel로 다시 접속하세요")
     with socket.socket(socket.AF_UNIX) as sock:
         sock.settimeout(600)
         try:
@@ -210,7 +210,7 @@ def bootstrap(payload):
             desk.unlink()
         desk.write_text(dispatcher)
         desk.chmod(0o700)
-    for agent in [".codex", ".claude", ".agents"]:
+    for agent in [".codex", ".claude", ".agents", ".gemini/config"]:
         link = Path.home() / agent / "skills/desk-client"
         link.parent.mkdir(parents=True, exist_ok=True)
         if not link.exists() and not link.is_symlink():
@@ -252,7 +252,15 @@ def defer_interrupt():
         raise KeyboardInterrupt
 
 
-def connect(server, directory, check=False, remote_args=None):
+def session_command(directory, start=None):
+    # The project path and program arguments are data, even for a login shell.
+    setup = 'cd -- ' + shlex.quote(directory) + ' && export PATH="$HOME/.local/bin:$PATH" && '
+    if start:
+        return 'exec "$SHELL" -lic ' + shlex.quote(setup + shlex.join(start))
+    return setup + 'exec "$SHELL" -i'
+
+
+def connect(server, directory, check=False, remote_args=None, start=None):
     if sys.platform == "win32":
         raise ValueError("이 Unix 소켓 터널 실행기는 macOS·Linux 클라이언트용입니다")
     ssh = ["ssh", "-o", "ServerAliveInterval=10", "-o", "ServerAliveCountMax=3", "-o", "ConnectTimeout=10"]
@@ -283,7 +291,7 @@ def connect(server, directory, check=False, remote_args=None):
                 command = 'cd -- ' + shlex.quote(directory) + ' && "$HOME/.local/bin/desk" ' + shlex.join(remote_args or ["doctor"])
                 tty = []
             else:
-                command = "exec \"$SHELL\" -lic " + shlex.quote("cd -- " + shlex.quote(directory) + " && z")
+                command = session_command(directory, start)
                 tty = ["-t"]
             try:
                 print(f"[desk] 클라이언트 화면 연결: {socket.gethostname()} → {server}", file=sys.stderr)
@@ -311,13 +319,21 @@ def main():
         return 0
     if sys.argv[1:2] == ["client"]:
         return client(sys.argv[2:])
-    parser = argparse.ArgumentParser(description="SSH 접속 동안 클라이언트 desk를 개발서버에 연결")
+    parser = argparse.ArgumentParser(prog="desk tunnel", description="SSH 접속 동안 클라이언트 화면을 개발 서버에 연결")
     parser.add_argument("server")
     parser.add_argument("directory")
-    parser.add_argument("--check", action="store_true")
-    parser.add_argument("--run", nargs=argparse.REMAINDER)
-    args = parser.parse_args()
-    return connect(args.server, args.directory, args.check, args.run)
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--check", action="store_true", help="클라이언트 환경 점검 후 종료")
+    modes.add_argument("--run", nargs=argparse.REMAINDER, help="desk 명령 한 번 실행 후 종료")
+    modes.add_argument("--start", nargs=argparse.REMAINDER, help="일반 셸 대신 시작할 서버 프로그램과 인수")
+    args = parser.parse_args(sys.argv[2:] if sys.argv[1:2] == ["--connect"] else sys.argv[1:])
+    if not Path(args.directory).is_absolute():
+        parser.error("서버의 프로젝트 절대 경로를 지정하세요")
+    if args.start == [] or args.run == []:
+        parser.error("--start 또는 --run 뒤에 명령이 필요합니다")
+    program = os.environ.get("DESK_TUNNEL_START")
+    start = args.start or ([program] if program else None)
+    return connect(args.server, args.directory, args.check, args.run, start)
 
 
 if __name__ == "__main__":

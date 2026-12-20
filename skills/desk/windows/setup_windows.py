@@ -40,7 +40,7 @@ def is_plugin():
 
 def skill_links():
     # ~/.codex/skills/desk comes first: desk.cmd and desk.exe enter through it.
-    dirs=[(".codex","skills"),(".agents","skills")]+([] if is_plugin() else [(".claude","skills")])
+    dirs=[(".codex","skills"),(".agents","skills"),(".gemini","config","skills")]+([] if is_plugin() else [(".claude","skills")])
     return [Path.home().joinpath(*d)/"desk" for d in dirs]
 
 

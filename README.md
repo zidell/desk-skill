@@ -1,6 +1,6 @@
 # desk-skill — 개발자를 위한 데스크톱 제어 스킬
 
-AI 에이전트가 내 컴퓨터의 화면을 직접 보고 마우스와 키보드를 조작하여 업무를 수행합니다. Claude Code와 Codex에서 같은 `desk` 스킬로 macOS, Windows, Linux를 제어할 수 있습니다.
+AI 에이전트가 내 컴퓨터의 화면을 직접 보고 마우스와 키보드를 조작하여 업무를 수행합니다. Claude Code, Codex, Antigravity에서 같은 `desk` 스킬로 macOS, Windows, Linux를 제어할 수 있습니다.
 
 [![desk가 설정 창에서 알림을 검색하고 캘린더 알림 소리만 끄는 과정](assets/demo.gif)](https://zidell.github.io/desk-skill/)
 
@@ -14,11 +14,21 @@ AI 에이전트가 내 컴퓨터의 화면을 직접 보고 마우스와 키보�
 - “desk로 Figma 시안과 개발 중인 웹사이트를 나란히 열고, 글자 크기와 여백이 다른 부분을 찾아 수정해 줘.”
 - “이번 달에 결제한 구독 서비스마다 영수증을 내려받아서 서비스별 폴더에 정리해 줘.”
 
-SSH 개발서버의 에이전트에서도 접속한 클라이언트 화면을 다룰 수 있습니다. macOS·Linux 클라이언트에서 선택적으로 [SSH 중계](skills/desk/docs/tunnel.md)를 켜면 서버에서도 같은 `desk` 명령이 접속 클라이언트를 자동 선택하고, 가린 결과 그림을 서버로 돌려줍니다. Windows 자체에 OpenSSH로 접속한 경우에는 로그인 데스크톱 브리지를 통해 같은 Windows 화면에서 명령을 실행할 수 있습니다. 중계가 없으면 로컬 에이전트에 붙여넣을 요청문을 만들어 전달합니다.
-
 현재 화면으로 판단할 수 있는 연속 행동은 묶어서 실행하고, 결과가 여전히 유효하면 다음 행동에 재사용합니다. 화면이 바뀌거나 다음 행동을 판단할 근거가 부족하면 다시 인식합니다.
 
 사람이 현재 화면을 보고 이어서 작업하듯, 실행 중인 대상 앱의 기존 창과 작업 상태를 재사용합니다. 새 창이나 앱 재실행으로 인식 오류를 피하지 않고, 현재 화면에서 원인을 확인합니다.
+
+## SSH로 개발 서버에 접속할 때
+
+개발 서버에서 실행하는 에이전트가 **내가 접속에 사용한 컴퓨터의 화면**을 조작하도록 연결할 수 있습니다. macOS나 Linux 컴퓨터에 desk를 설치한 뒤 로컬 터미널에서 서버 주소와 프로젝트 절대 경로를 지정합니다.
+
+```sh
+desk tunnel user@server /srv/project
+```
+
+열린 서버 셸에서 `desk bridge-info`로 대상을 확인한 뒤 에이전트를 실행합니다. 같은 프로젝트에는 마지막으로 접속한 클라이언트가 연결됩니다. 셸을 종료하면 중계도 끝납니다. [SSH 중계 설정과 사용 예시](skills/desk/docs/tunnel.md)를 참고하세요.
+
+Windows 자체에 OpenSSH로 접속한 경우에는 로그인 데스크톱 브리지를 통해 같은 Windows 화면에서 명령을 실행할 수 있습니다. 중계가 없으면 로컬 에이전트에 붙여넣을 요청문을 만들어 전달합니다.
 
 ## 사용 전 주의
 
@@ -30,7 +40,7 @@ desk에는 여러 안전장치가 있지만, 기본적으로 컴퓨터의 조작
 
 에이전트는 파일, 셸, API로 할 수 있는 일은 잘하지만, 세상의 많은 업무는 화면 안에만 있습니다. API가 없는 관리 콘솔, 정부·금융 사이트의 양식, OS 설정 화면, 파일 선택 창이 그렇습니다. 지금까지는 이런 일을 사람이 직접 클릭해야 했습니다.
 
-개발 중 화면에 보이는 API 키나 비밀번호가 AI 서버로 넘어갈 위험을 줄이기 위해 만들었습니다. 내 컴퓨터에서 OCR로 화면을 읽고 감지한 민감한 정보를 가린 뒤 AI에 전달합니다. 눈에 보이는 화면에서만 작업합니다. 커서와 입력을 지켜보다가 ESC 한 번으로 멈출 수 있습니다.
+자동화를 하면서도 개발 중 화면에 보이는 API 키나 비밀번호가 AI 서버로 넘어갈 위험을 줄이기 위해 만들었습니다. 내 컴퓨터에서 OCR로 화면을 읽고 감지한 민감한 정보를 가린 뒤 AI에 전달합니다. 눈에 보이는 화면에서만 작업합니다. 커서와 입력을 지켜보다가 ESC 한 번으로 멈출 수 있습니다.
 
 ## 특징
 
@@ -99,7 +109,7 @@ KDE Wayland에서는 `touch-scroll`로 트랙패드 방식의 연속 스크롤�
 
 ## 설치
 
-일반 사용자는 사용하는 에이전트에 플러그인을 설치합니다. 설치 후 새 대화에서 처음으로 desk를 사용하면 에이전트가 실행 환경 준비와 점검을 처리합니다. OS 권한 승인과 OS 패키지 설치가 필요하면 그 단계만 안내합니다. 최초 준비에는 Python 등 아래의 OS별 구성 요소가 필요합니다.
+Claude Code와 Codex에서는 플러그인을 설치합니다. Antigravity에서는 [스킬을 직접 설치](#antigravity)합니다. 설치 후 새 대화에서 처음으로 desk를 사용하면 에이전트가 실행 환경 준비와 점검을 처리합니다. OS 권한 승인과 OS 패키지 설치가 필요하면 그 단계만 안내합니다. 최초 준비에는 Python 등 아래의 OS별 구성 요소가 필요합니다.
 
 **Claude Code**에서 다음 두 명령을 입력합니다.
 
@@ -119,6 +129,10 @@ Codex 데스크톱의 플러그인 목록에서도 추가한 `desk-skill` 소스
 
 저장소와 마켓플레이스 이름은 0.6.4부터 `desk`에서 `desk-skill`로 바뀌었습니다. 이전 플러그인 설치를 새 이름으로 옮기려면 기존 `desk@desk`를 제거한 뒤 위 설치 명령으로 `desk@desk-skill`을 설치합니다. 이전 마켓플레이스 등록은 새 설치를 확인한 뒤 제거합니다. 기존 git 설치 폴더는 옮길 필요가 없으며, 자동 패치는 이전 원격 주소도 허용합니다.
 
+### Antigravity
+
+[직접 설치 절차](#에이전트용-설치-절차)를 따르면 [Antigravity의 전역 스킬 폴더](https://antigravity.google/docs/skills/)에 desk가 연결됩니다. 새 대화에서 화면 작업을 요청하거나 `/desk 설정에서 알림을 켜 줘`처럼 직접 호출하세요.
+
 ### 개발용·직접 설치
 
 소스를 수정하며 쓰거나 스킬만 직접 설치할 때는 아래 절차를 따릅니다. 일반 플러그인 사용자는 직접 실행할 필요가 없습니다.
@@ -130,7 +144,7 @@ Codex 데스크톱의 플러그인 목록에서도 추가한 `desk-skill` 소스
    git clone https://github.com/zidell/desk-skill.git ~/.local/share/desk-skill                     # macOS·Linux
    git clone https://github.com/zidell/desk-skill.git "$env:USERPROFILE\.local\share\desk-skill" # Windows PowerShell
    ```
-2. 실행 명령과 스킬 링크를 설치합니다. `~/.local/bin/desk`(Windows는 `desk.exe`)를 만들고, `~/.claude/skills/desk`·`~/.codex/skills/desk`·`~/.agents/skills/desk`가 이 폴더를 가리키게 합니다. 다른 곳을 가리키던 링크는 교체하고, 링크가 아닌 파일·폴더는 건드리지 않습니다.
+2. 실행 명령과 스킬 링크를 설치합니다. `~/.local/bin/desk`(Windows는 `desk.exe`)를 만들고, `~/.claude/skills/desk`·`~/.codex/skills/desk`·`~/.agents/skills/desk`·`~/.gemini/config/skills/desk`가 이 폴더를 가리키게 합니다. 다른 곳을 가리키던 링크는 교체하고, 링크가 아닌 파일·폴더는 건드리지 않습니다.
    ```sh
    python3 ~/.local/share/desk-skill/skills/desk/desk.py install                       # macOS·Linux
    py -3 -X utf8 "$env:USERPROFILE\.local\share\desk-skill\skills\desk\desk.py" setup   # Windows (pip 패키지 설치 포함)

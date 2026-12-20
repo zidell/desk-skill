@@ -4,6 +4,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import shlex
 import signal
 import socket
 import subprocess
@@ -20,6 +21,26 @@ spec.loader.exec_module(tunnel)
 
 
 class TunnelTests(unittest.TestCase):
+    def test_shell_and_program(self):
+        with tempfile.TemporaryDirectory() as folder:
+            project = Path(folder).resolve() / "project's files"
+            project.mkdir()
+            env = dict(os.environ, HOME=folder, SHELL="/bin/bash")
+            shell = subprocess.run(["/bin/sh", "-c", tunnel.session_command(str(project))],
+                                   env=env, input="pwd; exit 0\n", capture_output=True, text=True, check=True)
+            self.assertEqual(shell.stdout.strip(), str(project))
+            value = "one ' two $(false)"
+            command = tunnel.session_command(str(project), ["printf", "%s", value])
+            parts = shlex.split(command)
+            self.assertEqual(parts[:3], ["exec", "$SHELL", "-lic"])
+            self.assertEqual(subprocess.check_output(["/bin/sh", "-c", parts[3]], text=True), value)
+
+    def test_start_options(self):
+        for args, expected in [([], ["editor"]), (["--start", "other", "-v"], ["other", "-v"])]:
+            with patch.dict(os.environ, DESK_TUNNEL_START="editor"), patch.object(tunnel, "connect") as connect, patch.object(sys, "argv", ["desk", "--connect", "client", "/project", *args]):
+                tunnel.main()
+                connect.assert_called_once_with("client", "/project", False, None, expected)
+
     def test_argv_and_exit_code_preserved(self):
         args = ["type", "한글 ' 공백 ; $(false) `false` \\"]
         reply = tunnel.execute(args, [sys.executable, "-c", "import sys,json; print(json.dumps(sys.argv[1:])); sys.exit(3)"])
@@ -27,7 +48,7 @@ class TunnelTests(unittest.TestCase):
         self.assertEqual(reply["code"], 3)
 
     def test_reject_non_desk_commands(self):
-        for args in (["sh", "-c", "true"], ["install"], ["update"], [], ["type", 123]):
+        for args in (["sh", "-c", "true"], ["install"], ["update"], ["tunnel"], [], ["type", 123]):
             with self.subTest(args=args), self.assertRaises(ValueError):
                 tunnel.execute(args)
 
@@ -190,6 +211,8 @@ esac
             with patch.object(Path, "home", return_value=home), patch.object(tunnel.tempfile, "mkdtemp", side_effect=[str(s) for s in sessions]), patch("sys.stdout", new_callable=StringIO):
                 tunnel.bootstrap(payload)
                 tunnel.bootstrap(payload)
+                for name in ("desk", "desk-client"):
+                    self.assertTrue((home / ".gemini/config/skills" / name / "SKILL.md").is_file())
                 self.assertIn("auto", original.read_text())
                 self.assertEqual((home / ".local/share/desk-client/desk-local").read_text(), "#!/bin/sh\necho native\n")
                 route = tunnel.route_path(project)

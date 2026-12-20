@@ -343,7 +343,7 @@ def plugin_update(root, latest):
 def refresh_plugin_links(previous, current):
     """Move only installer-owned links; never rebuild a running Windows launcher."""
     paths = {Path.home() / folder / "desk" for folder in
-             (".codex/skills", ".agents/skills", ".claude/skills")}
+             (".codex/skills", ".agents/skills", ".claude/skills", ".gemini/config/skills")}
     for link in paths:
         try:
             original = os.readlink(link)

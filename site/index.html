@@ -31,12 +31,12 @@
 </figure>
 <hr>
 <h2 data-t="why">개발동기</h2>
-<p data-t="story">개발 중 화면에 보이는 API 키나 비밀번호가 AI 서버로 넘어갈 위험을 줄이기 위해 만들었습니다.</p>
+<p data-t="story">자동화를 하면서도 개발 중 화면에 보이는 API 키나 비밀번호가 AI 서버로 넘어갈 위험을 줄이기 위해 만들었습니다.</p>
 <ul>
 <li data-t="local">내 컴퓨터에서 OCR로 화면을 읽고 감지한 민감한 정보를 가린 뒤 AI에 전달합니다.</li>
 <li data-t="safety">눈에 보이는 화면에서만 작업합니다. 커서와 입력을 지켜보다가 ESC 한 번으로 멈출 수 있습니다.</li>
-<li data-t="ssh">SSH 중계를 설정하면 개발 서버의 에이전트가 접속에 사용한 Mac이나 Linux PC의 화면을 조작할 수 있습니다.</li>
-<li data-t="support">Claude Code와 Codex에서 같은 스킬로 macOS, Windows, Linux를 제어할 수 있습니다.</li>
+<li><a href="https://github.com/zidell/desk-skill/blob/main/skills/desk/docs/tunnel.md" data-t="ssh">SSH 중계를 설정하면 개발 서버의 에이전트가 접속에 사용한 Mac이나 Linux PC의 화면을 조작할 수 있습니다.</a></li>
+<li data-t="support">Claude Code, Codex, Antigravity에서 같은 스킬로 macOS, Windows, Linux를 제어할 수 있습니다.</li>
 </ul>
 <h2 data-t="how">사용 예시</h2>
 <p data-t="auto">화면 조작이 필요하면 에이전트가 desk를 자동으로 선택할 수 있습니다. 직접 지정하려면 “desk로”를 붙이세요.</p>
@@ -55,6 +55,8 @@
 <h3>Codex <small>(CLI)</small></h3>
 <pre><code>codex plugin marketplace add zidell/desk-skill
 codex plugin add desk@desk-skill</code></pre>
+<h3>Antigravity</h3>
+<p><a href="https://github.com/zidell/desk-skill#antigravity" data-t="direct">직접 설치</a> · <code data-t="action">/desk 설정에서 알림을 켜 줘</code></p>
 <p data-t="os">macOS, Windows, Linux(KDE Plasma Wayland 또는 X11)를 지원합니다. 운영체제별 준비 사항을 확인하세요.</p>
 <p><a href="https://github.com/zidell/desk-skill/blob/main/skills/desk/docs/macos.md">macOS</a> · <a href="https://github.com/zidell/desk-skill/blob/main/skills/desk/docs/windows.md">Windows</a> · <a href="https://github.com/zidell/desk-skill/blob/main/skills/desk/docs/linux.md">Linux</a></p>
 <hr>
