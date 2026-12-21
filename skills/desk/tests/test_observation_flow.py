@@ -143,6 +143,17 @@ class LinuxFlow(unittest.TestCase):
         self.assertEqual(self.session.capture.call_count,2)
         self.click.observe.assert_called_once()
 
+    def test_navigation_retry_keeps_requested_region(self):
+        s = self.session
+        updated = dict(self.window, title="Next")
+        region = [20, 30, 60, 40]
+        s.current.side_effect = [self.window, updated, updated, updated]
+        s.capture.return_value = (Path(self.temp.name) / "next.png", region)
+        output = s.observe(frame=(Path(self.temp.name) / "prior.png", region, self.window), region=region)
+        s.capture.assert_called_once_with(region)
+        self.assertIn("Next", output)
+        self.click.observe.assert_called_once()
+
     def test_continuous_navigation_publishes_no_stale_page(self):
         updated=dict(self.window,title="New page")
         self.session.current.side_effect=[self.window]*3+[updated]*2+[self.window]

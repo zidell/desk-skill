@@ -13,6 +13,46 @@ import ocr_bands
 from wayland import Wayland
 
 
+class ActiveWindowTests(unittest.TestCase):
+    def setUp(self):
+        s=self.s=object.__new__(desk.Session)
+        s.check=s.show_message=s.idle=Mock()
+        s.backend=Mock(region=[0,0,800,600])
+        self.window={"id":"42","box":[100,100,400,300]}
+        s.current=Mock(return_value=self.window)
+        s.capture=Mock(side_effect=lambda bounds:("image",bounds))
+        s.observe=Mock()
+
+    def test_identity_only_and_mismatch_skip_capture(self):
+        self.assertEqual(self.s.dispatch(["front","--id","42"]),"활성 창 일치")
+        for command in ("front","see","look","find","wait-for"):
+            with self.assertRaises(desk.DeskError) as err:
+                self.s.dispatch([command]+(["text"] if command in ("find","wait-for") else [])+["--id","99"])
+            self.assertEqual(err.exception.code,6)
+        self.s.capture.assert_not_called()
+
+    def test_region_clipped_before_capture(self):
+        self.s.dispatch(["see","--region","50,80,180,160","--id","42"])
+        self.s.capture.assert_called_once_with([100,100,130,140])
+        self.s.current.assert_called_with(self.window)
+
+    def test_reject_invalid_requests(self):
+        for flags in (["--region","0,0,40,40"],["--region","1,2,3"],["--id"],["--region","x,y,w,h"],
+                      ["--id","42","--id","42"],["--region","0,0,100,-1"]):
+            with self.assertRaises(desk.DeskError) as err:self.s.dispatch(["see",*flags])
+            self.assertEqual(err.exception.code,2)
+        self.s.capture.assert_not_called()
+
+    def test_wait_rechecks_identity_each_time(self):
+        self.s.observation={"elements":[]}
+        self.s.pump=Mock()
+        self.s.current.side_effect=[self.window,self.window,dict(self.window,id="43")]
+        with self.assertRaises(desk.DeskError) as err:
+            self.s.dispatch(["wait-for","title","2","--id","42","--region","110,120,30,40"])
+        self.assertEqual(err.exception.code,6)
+        self.s.capture.assert_called_once_with([110,120,30,40])
+
+
 class StreamTests(unittest.TestCase):
     def setUp(self):
         try:

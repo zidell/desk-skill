@@ -417,11 +417,38 @@ class Session:
         front=[x,y,max(b[0]+b[2] for b in boxes)-x,max(b[1]+b[3] for b in boxes)-y]
         return CLICK.intersect(front,self.backend.region)
 
-    def result_frame(self,window,check):
+    def inspect_front(self,command,args):
+        options={}
+        allowed=("--id",) if command=="front" else ("--id","--region")
+        for i in range(0,len(args),2):
+            key=args[i]
+            if key not in allowed or key in options or i+1>=len(args) or not args[i+1]:
+                raise DeskError(2,"창 확인 옵션 오류. desk help를 확인하세요")
+            options[key]=args[i+1]
+        region=None
+        if "--region" in options:
+            try:region=[int(n) for n in options["--region"].split(",")]
+            except ValueError:region=[]
+            if len(region)!=4 or min(region[2:])<=0:raise DeskError(2,"--region은 정수 x,y,너비,높이로 지정하세요")
+        if command!="front":self.idle()
+        window=self.current()
+        if "--id" in options and window["id"]!=options["--id"]:
+            raise DeskError(6,"대상 창이 활성 창과 다릅니다. desk windows로 확인하세요")
+        if command=="front":
+            if options:return "활성 창 일치"
+            return json.dumps(window,ensure_ascii=False)
+        frame=self.result_frame(window,lambda:self.current(window),region)
+        return self.observe(frame=frame,region=region)
+
+    def result_frame(self,window,check,region=None):
         # A new menu may extend outside the crop. A title update alone doesn't
         # change the geometry; use the title from the post-capture snapshot.
         for _ in range(2):
-            path,bounds=self.capture(self.front_region(window))
+            selected=self.front_region(window)
+            if region is not None:
+                selected=CLICK.intersect(region,selected)
+                if min(selected[2:])<=0:raise DeskError(2,"지정 영역이 활성 창 밖입니다")
+            path,bounds=self.capture(selected)
             fresh=check()
             if fresh.get("popups")==window.get("popups"):
                 return path,bounds,fresh
@@ -444,7 +471,7 @@ class Session:
                 break
             # A slow app finished navigation during OCR. Never publish the prior page.
             if attempt:raise DeskError(6,"인식 중 화면이 계속 바뀌었습니다. desk see로 다시 확인하세요")
-            path,bounds,window=self.result_frame(fresh,lambda:self.current(fresh))
+            path,bounds,window=self.result_frame(fresh,lambda:self.current(fresh),region)
             self.warnings=[]
         CLICK.observe(STATE,path,bounds,self.keywindow(window),elements,bindings,epoch=str(window["epoch"]))
         self.observation={"window":window,"image":str(path),"region":bounds,"elements":elements,"bindings":bindings}
@@ -681,9 +708,8 @@ class Session:
             with contextlib.redirect_stdout(stream):ASK.report(str(STATE/"ask"),"--list" in args)
             return stream.getvalue()
         self.show_message(command+(" · "+" ".join(args)[:60] if args else ""))
-        if command in ("see","look"):return self.observe()
+        if command in ("see","look","front"):return self.inspect_front(command,args)
         if command=="windows":return json.dumps(self.backend.windows(),ensure_ascii=False)
-        if command=="front":return json.dumps(self.current(),ensure_ascii=False)
         if command=="ask":
             if "--region" not in args or "--type" not in args:raise DeskError(2,"desk ask --region x,y,w,h --type 종류 '질문'")
             region=[float(n) for n in args[args.index("--region")+1].split(",")]
@@ -816,12 +842,18 @@ class Session:
             result=self.after(window);self.marks.clicked(x2,y2,self.backend.region);self.place_marks();return result
         if command in ("find","wait-for"):
             if not args:raise DeskError(2,"찾을 글자가 필요합니다")
-            limit=float(args[1]) if command=="wait-for" and len(args)>1 and not args[1].startswith("--") else 15
+            flags=args[1:]
+            limit=15
+            if command=="wait-for" and flags and not flags[0].startswith("--"):
+                limit=float(flags.pop(0))
+            gone="--gone" in flags
+            if gone:flags.remove("--gone")
+            full=flags==["--full"]
             deadline=time.monotonic()+limit
             while True:
-                output=self.observe(full="--full" in args)
+                output=self.observe(full=True) if full else self.inspect_front("see",flags)
                 hits=[e for e in self.observation["elements"] if args[0] in e["name"]]
-                if (not hits if "--gone" in args else bool(hits)):return output
+                if (not hits if gone else bool(hits)):return output
                 if command=="find" or time.monotonic()>deadline:raise DeskError(1,"NOT_FOUND: "+args[0])
                 self.pump(.2);self.check()
         if command=="wait":
@@ -844,7 +876,7 @@ class Session:
                 self.explicit_terminal_id=args[2];args=args[1:]
             if len(args)==2 and args[0]=="--id":
                 self.idle();self.expected=None;self.expected_focus=None;self.observation=None;CLICK.invalidate(STATE)
-                self.require(self.backend.activate(args[1]));self.pump(.1);return self.observe()
+                self.require(self.backend.activate(args[1]));self.pump(.1);return self.inspect_front("see",args)
             if len(args)!=1:raise DeskError(2,"desk open 앱.desktop|URL|파일 또는 desk open --id 창ID")
             target=args[0];self.idle();CLICK.invalidate(STATE);self.observation=None;self.expected=None
             environment=dict(os.environ);environment.pop("QT_WAYLAND_SHELL_INTEGRATION",None)
@@ -901,11 +933,13 @@ class Session:
 
 
 HELP="""desk begin [--stream] '요청' | say '설명' | status | stop | end | doctor | update
-desk see | look | front | shot [--full|--region x,y,w,h] | read [--window]
+desk see | look [--id 창ID] [--region x,y,w,h] | front [--id 창ID]
+desk shot [--full|--region x,y,w,h] | read [--window]
 desk click|dclick|rclick X Y | click-el N [--force] | click-text '이름' [N] [--force]
 desk sequence '[{"kind":"key","args":["primary+f"]},{"kind":"type","text":"검색어"}]'
 desk key primary+l | type '텍스트' | move X Y | drag X Y X2 Y2
-desk scroll X Y up|down|left|right [N] | find '글자' | wait-for '글자' [초] [--gone]
+desk scroll X Y up|down|left|right [N]
+desk find '글자' | wait-for '글자' [초] [--gone]  (두 명령에 --id 창ID와 --region x,y,w,h 사용 가능)
 desk touch-scroll X Y up|down|left|right DELTA [MS] : KDE Wayland 트랙패드 스크롤
 desk review [N]                 최근 24시간 명령·OCR 용도·반환 텍스트 조회
 desk redact-init | redact-check 개인 마스킹 규칙 복사 / 검사
