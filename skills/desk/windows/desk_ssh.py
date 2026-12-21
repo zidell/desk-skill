@@ -126,12 +126,17 @@ def _validate_arguments(value: object) -> list[str]:
     return value
 
 
-def _run_request(entry: Path, arguments: list[str]) -> dict[str, object]:
+def _environment():
     environment = os.environ.copy()
     environment["DESK_WINDOWS_INTERACTIVE"] = "1"
     environment["DESK_OUTPUT_ROUTE"] = "windows-ssh"
     environment.pop("SSH_CONNECTION", None)
     environment.pop("SSH_CLIENT", None)
+    return environment
+
+
+def _run_request(entry: Path, arguments: list[str]) -> dict[str, object]:
+    environment = _environment()
     runtime = STATE / "windows" / "Scripts" / "python.exe"
     result = subprocess.run(
         [str(runtime), "-X", "utf8", str(entry), *arguments],
@@ -144,6 +149,89 @@ def _run_request(entry: Path, arguments: list[str]) -> dict[str, object]:
         "stdout": result.stdout.decode("utf-8-sig", "replace"),
         "stderr": result.stderr.decode("utf-8-sig", "replace"),
     }
+
+
+
+SESSION_COMMANDS = frozenset("""
+front windows see look shot read find wait-for say wait open click-el click-text
+key type move click dclick rclick drag scroll sequence
+""".split())
+
+
+def session_main():
+    """One child per live session. stdout is reserved for framed replies."""
+    from contextlib import redirect_stdout, redirect_stderr
+    from io import StringIO
+    root = Path(__file__).resolve().parents[1]
+    sys.path[:0] = [str(root / "windows"), str(root)]
+    sys.pycache_prefix = str(STATE / "pycache")
+    os.environ["PYTHONPYCACHEPREFIX"] = sys.pycache_prefix
+    import desk_review, desk_windows
+    for line in sys.stdin:
+        argv = _validate_arguments(json.loads(line))
+        cmd = argv[1] if argv[0] == "-q" and len(argv)>1 else argv[0]
+        if cmd not in SESSION_COMMANDS:
+            raise ValueError("세션 명령이 아닙니다")
+        desk_windows.OCR_EVENTS.clear()
+        with redirect_stdout(StringIO()) as out, redirect_stderr(StringIO()) as err:
+            code = desk_review.run(desk_windows.main, argv, desk_windows.OCR_EVENTS)
+        print(json.dumps(dict(code=code, stdout=out.getvalue(), stderr=err.getvalue())), flush=True)
+        if code == 3:
+            return
+
+
+class SessionRunner:
+    def __init__(self, entry):
+        self.entry = entry
+        self.child = None
+        self.revision = None
+
+    def close(self):
+        proc, self.child = self.child, None
+        if proc is not None:
+            try:
+                proc.stdin.close()
+            except OSError:
+                pass
+            try:
+                proc.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+            proc.stdout.close()
+
+    def run(self, args):
+        cmd = args[1] if args[:1] == ["-q"] and len(args)>1 else args[0]
+        if cmd in ("begin", "end", "update"):
+            self.close()
+        if cmd not in SESSION_COMMANDS or not (STATE / "session.json").exists():
+            return _run_request(self.entry, args)
+        root = self.entry.parent
+        revision = tuple(p.stat().st_mtime_ns for p in (
+            STATE / "session.json", root / "VERSION", root / "desk_review.py",
+            root / "desk-click.py", root / "desk_openvino.py", root / "windows/ocr_worker.py",
+            root / "windows/desk_windows.py", Path(__file__)))
+        if self.child is None or self.child.poll() is not None or revision != self.revision:
+            self.close()
+            runtime = STATE / "windows/Scripts/python.exe"
+            self.child = subprocess.Popen(
+                [str(runtime), "-I", "-B", "-X", "utf8", __file__, "--session"],
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                env=_environment(), creationflags=CREATE_NO_WINDOW)
+            self.revision = revision
+        try:
+            self.child.stdin.write(json.dumps(args).encode("ascii") + b"\n")
+            self.child.stdin.flush()
+            result = json.loads(self.child.stdout.readline())
+            if result["code"] == 3:
+                self.close()
+            return result
+        except Exception:
+            self.close()
+            # The command may already have taken effect. Never replay it.
+            if (STATE / "stopped").exists():
+                return dict(code=3, stdout="", stderr="desk: 중지됨\n")
+            return dict(code=2, stdout="", stderr="desk: 실행기 응답 중단. 입력을 반복하지 말고 화면을 확인하세요.\n")
 
 
 def worker(entry: Path) -> int:
@@ -160,6 +248,7 @@ def worker(entry: Path) -> int:
     HEARTBEAT.touch()
     thread = threading.Thread(target=heartbeat, name="desk-ssh-heartbeat", daemon=True)
     thread.start()
+    runner = SessionRunner(entry)
     try:
         while True:
             handled = False
@@ -176,14 +265,17 @@ def worker(entry: Path) -> int:
                     if not isinstance(payload, dict):
                         raise ValueError("요청 형식이 올바르지 않습니다")
                     arguments = _validate_arguments(payload.get("args"))
-                    response = _run_request(entry, arguments)
+                    response = runner.run(arguments)
                 except Exception as error:
                     response = {"code": 2, "stdout": "", "stderr": "desk: SSH 브리지 오류: " + str(error) + "\n"}
                 _atomic_json(RESPONSES / f"{identifier}.json", response)
                 current.unlink(missing_ok=True)
             if not handled:
-                time.sleep(.08)
+                if runner.child is not None and ((STATE / "stopped").exists() or not (STATE / "session.json").exists()):
+                    runner.close()
+                time.sleep(.015 if runner.child is not None else .08)
     finally:
+        runner.close()
         stopping.set()
         WORKER_PID.unlink(missing_ok=True)
     return 0
@@ -227,7 +319,7 @@ def relay(entry: Path, arguments: list[str]) -> int:
             sys.stdout.write(str(result.get("stdout", "")))
             sys.stderr.write(str(result.get("stderr", "")))
             return int(result.get("code", 2))
-        time.sleep(.08)
+        time.sleep(.015)
     print("desk: Windows SSH 화면 브리지 응답 시간 초과. 명령을 자동 재시도하지 않습니다.", file=sys.stderr)
     return 2
 
@@ -237,3 +329,7 @@ def should_relay(arguments: list[str]) -> bool:
         return False
     command = arguments[1] if arguments[:1] == ["-q"] and len(arguments) > 1 else (arguments[0] if arguments else "help")
     return command not in {"setup", "install", "ssh-setup", "ssh-status", "help", "update", "stop", "status", "log"}
+
+
+if __name__ == "__main__" and sys.argv[1:] == ["--session"]:
+    session_main()
