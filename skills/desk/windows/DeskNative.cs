@@ -333,17 +333,65 @@ static class Native {
         result["completed"]=request.actions.Length;Output(result);
     }
     static string Clean(string s){return (s??"").Replace('\t',' ').Replace('\r',' ').Replace('\n',' ');}
-    public static void Uia(){CheckStop();var target=Window();IntPtr h=new IntPtr((long)target["hwnd"]);if(h==IntPtr.Zero)throw new DeskError(6,"활성 창이 없습니다.");var root=AutomationElement.FromHandle(h);var q=new Queue<AutomationElement>();q.Enqueue(root);var watch=Stopwatch.StartNew();var rows=new List<object>();var screen=SystemInformation.VirtualScreen;int count=0;
-        while(q.Count>0&&count++<6000&&watch.Elapsed.TotalSeconds<3){var e=q.Dequeue();try{var c=e.Current;var r=c.BoundingRectangle;bool visible=!c.IsOffscreen&&!r.IsEmpty&&r.Width>=3&&r.Height>=3;bool pass=visible&&screen.IntersectsWith(new Rectangle((int)r.X,(int)r.Y,(int)r.Width,(int)r.Height));
-            if(pass&&e!=root&&PointVisible(h,(int)(r.X+r.Width/2),(int)(r.Y+r.Height/2))){string role=c.ControlType.ProgrammaticName.Replace("ControlType.","");var states=new List<string>();if(!c.IsEnabled)states.Add("비활성");object pat;
-                if(e.TryGetCurrentPattern(TogglePattern.Pattern,out pat))states.Add(((TogglePattern)pat).Current.ToggleState==ToggleState.On?"켬":"끔");
-                if(e.TryGetCurrentPattern(SelectionItemPattern.Pattern,out pat)&&((SelectionItemPattern)pat).Current.IsSelected)states.Add("선택됨");
-                if(e.TryGetCurrentPattern(ExpandCollapsePattern.Pattern,out pat)&&((ExpandCollapsePattern)pat).Current.ExpandCollapseState==ExpandCollapseState.Expanded)states.Add("펼침");
-                bool interactive=new[]{"Edit","ComboBox","Slider","TabItem","MenuItem","Hyperlink","Button","CheckBox","RadioButton","ListItem","DataItem","TreeItem","Text"}.Contains(role)||e.TryGetCurrentPattern(InvokePattern.Pattern,out pat)||e.TryGetCurrentPattern(TogglePattern.Pattern,out pat)||e.TryGetCurrentPattern(SelectionItemPattern.Pattern,out pat);
-                if(interactive){int[] box=new[]{(int)Math.Floor(r.X),(int)Math.Floor(r.Y),(int)Math.Ceiling(r.Width),(int)Math.Ceiling(r.Height)};rows.Add(new {box=box,role=role,name=c.IsPassword?"(보호된 입력칸)":Clean(c.Name),state=states.Count>0?"["+string.Join(", ",states)+"]":"",id=string.Join(".",e.GetRuntimeId()),password=c.IsPassword});}}
-            var walker=TreeWalker.ControlViewWalker;var child=walker.GetFirstChild(e);while(child!=null&&q.Count<6000){q.Enqueue(child);child=walker.GetNextSibling(child);}
-        }catch(ElementNotAvailableException){}catch(InvalidOperationException){}}
-        if(GetForegroundWindow()!=h)throw new DeskError(6,"화면을 읽는 중 창이 바뀜");Output(new {window=target,elements=rows,partial=q.Count>0,visited=count,focus=Focus()});}
+    public static void Uia(){
+        CheckStop();
+        var target=Window();
+        IntPtr h=new IntPtr((long)target["hwnd"]);
+        if(h==IntPtr.Zero)throw new DeskError(6,"활성 창이 없습니다.");
+        // Fetch geometry and state with each traversal. Read names only for
+        // visible, unprotected targets. No UIA cache survives this request.
+        var cache=new CacheRequest();
+        foreach(var property in new[]{
+            AutomationElement.BoundingRectangleProperty,AutomationElement.IsOffscreenProperty,
+            AutomationElement.ControlTypeProperty,AutomationElement.IsEnabledProperty,
+            AutomationElement.IsPasswordProperty,AutomationElement.IsInvokePatternAvailableProperty,
+            AutomationElement.IsTogglePatternAvailableProperty,AutomationElement.IsSelectionItemPatternAvailableProperty,
+            TogglePattern.ToggleStateProperty,SelectionItemPattern.IsSelectedProperty,
+            ExpandCollapsePattern.ExpandCollapseStateProperty
+        })cache.Add(property);
+        var roles=new HashSet<string>{"Edit","ComboBox","Slider","TabItem","MenuItem","Hyperlink","Button","CheckBox","RadioButton","ListItem","DataItem","TreeItem","Text"};
+        var root=AutomationElement.FromHandle(h);
+        var q=new Queue<AutomationElement>();
+        q.Enqueue(root);
+        var watch=Stopwatch.StartNew();
+        var rows=new List<object>();
+        var screen=SystemInformation.VirtualScreen;
+        var walker=TreeWalker.ControlViewWalker;
+        int count=0;
+        while(q.Count>0&&count++<6000&&watch.Elapsed.TotalSeconds<3){
+            var e=q.Dequeue();
+            try{
+                var child=walker.GetFirstChild(e,cache);
+                while(child!=null&&q.Count<6000){
+                    q.Enqueue(child);
+                    child=walker.GetNextSibling(child,cache);
+                }
+                if(object.ReferenceEquals(e,root))continue;
+                var c=e.Cached;
+                var r=c.BoundingRectangle;
+                if(c.IsOffscreen||r.IsEmpty||r.Width<3||r.Height<3||
+                   !screen.IntersectsWith(new Rectangle((int)r.X,(int)r.Y,(int)r.Width,(int)r.Height))||
+                   !PointVisible(h,(int)(r.X+r.Width/2),(int)(r.Y+r.Height/2)))continue;
+                string role=c.ControlType.ProgrammaticName.Replace("ControlType.","");
+                if(!roles.Contains(role)&&
+                   !object.Equals(e.GetCachedPropertyValue(AutomationElement.IsInvokePatternAvailableProperty),true)&&
+                   !object.Equals(e.GetCachedPropertyValue(AutomationElement.IsTogglePatternAvailableProperty),true)&&
+                   !object.Equals(e.GetCachedPropertyValue(AutomationElement.IsSelectionItemPatternAvailableProperty),true))continue;
+                var states=new List<string>();
+                if(!c.IsEnabled)states.Add("비활성");
+                object toggle=e.GetCachedPropertyValue(TogglePattern.ToggleStateProperty,true);
+                if(toggle is ToggleState)states.Add((ToggleState)toggle==ToggleState.On?"켬":"끔");
+                if(object.Equals(e.GetCachedPropertyValue(SelectionItemPattern.IsSelectedProperty,true),true))states.Add("선택됨");
+                if(object.Equals(e.GetCachedPropertyValue(ExpandCollapsePattern.ExpandCollapseStateProperty,true),ExpandCollapseState.Expanded))states.Add("펼침");
+                int[] box=new[]{(int)Math.Floor(r.X),(int)Math.Floor(r.Y),(int)Math.Ceiling(r.Width),(int)Math.Ceiling(r.Height)};
+                bool password=c.IsPassword||e.Current.IsPassword;
+                rows.Add(new {box=box,role=role,name=password?"(보호된 입력칸)":Clean(e.Current.Name),
+                    state=states.Count>0?"["+string.Join(", ",states)+"]":"",id=string.Join(".",e.GetRuntimeId()),password=password});
+            }catch(ElementNotAvailableException){}catch(InvalidOperationException){}
+        }
+        if(GetForegroundWindow()!=h)throw new DeskError(6,"화면을 읽는 중 창이 바뀜");
+        Output(new {window=target,elements=rows,partial=q.Count>0,visited=count,focus=Focus()});
+    }
     static bool DisplayWindow(IntPtr h){
         // IsWindowVisible also reports cloaked UWP and other desktop windows.
         int cloak;
