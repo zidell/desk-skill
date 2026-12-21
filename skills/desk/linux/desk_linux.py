@@ -593,7 +593,7 @@ class Session:
             FUSION.redact_image(str(path),rows,bounds[0],bounds[1],bounds[2],out=str(marked))
         if recognize and not window.get("popups"):
             self.marks.scan(elements,self.backend.region);self.place_marks()
-        result=["→ "+window["app"]+" · "+window["title"], "region: "+",".join(map(str,bounds)), "image: "+str(marked)]
+        result=[f"→ {window['app']} · {FUSION.redact(window['title'])}", "region: "+",".join(map(str,bounds)), "image: "+str(marked)]
         for i,e in enumerate(elements,1):
             x,y,w,h=e["box"]
             result.append(f'{i} · {x+w/2:.1f},{y+h/2:.1f} · {e["kind"]} · {e["name"]}'+(" ["+e["state"]+"]" if e["state"] else "")+" · ["+"".join(sorted(e["src"]))+"]")
@@ -886,7 +886,7 @@ class Session:
                 self.quiet=False
         except (DeskError,CLICK.StaleClick) as error:
             if isinstance(error,DeskError) and error.code==3:raise
-            raise DeskError(6,f"{completed}/{len(route)-1}단계 확인 완료. {error} 직전 클릭을 반복하지 말고 desk see로 확인하세요") from error
+            raise DeskError(6,f"{completed}/{len(route)-1}단계 확인 완료. {error} 직전 클릭을 반복하지 마세요") from error
         finally:
             self.quiet=False
             if completed!=len(route)-1:
@@ -998,6 +998,87 @@ class Session:
             result=self.dispatch((["-q"] if intermediate or quiet else [])+step)
         return result
 
+    def seek(self,args):
+        """Search visible pages only. Return the matched view without clicking."""
+        up=args[-1:]==["--up"]
+        if up:args=args[:-1]
+        if self.quiet or len(args) not in (3,4) or not args[0].strip():
+            raise DeskError(2,"desk seek '글자' X Y [횟수] [--up]")
+        try:
+            x,y=map(float,args[1:3])
+            limit=int(args[3]) if len(args)==4 else 3
+        except ValueError:raise DeskError(2,"스크롤 위치와 횟수를 확인하세요")
+        if not 1<=limit<=8 or not all(map(math.isfinite,(x,y))):
+            raise DeskError(2,"스크롤 횟수는 1~8로 지정하세요")
+        if self.expected is None:raise DeskError(6,"먼저 desk see로 대상 창을 확인하세요")
+        self.idle()
+        initial=self.current(self.expected)
+        if not CLICK.contains(CLICK.intersect(initial["box"],self.backend.region),x,y):
+            raise DeskError(2,"스크롤 위치가 활성 창 밖입니다")
+        needle=" ".join(args[0].casefold().split())
+        seen=set()
+        for count in range(limit+1):
+            self.show_message(f"본문 찾기 · 스크롤 {count}/{limit}회")
+            window=self.current(initial)
+            if window.get("popups"):raise DeskError(6,"팝업이 있어 검색을 중단했습니다")
+            frame=self.result_frame(window,lambda:self.current(initial))
+            output=self.observe(frame=frame)
+            view=self.observation
+            window=self.current(initial)
+            if self.dialogs or window["title"]!=initial["title"]:
+                raise DeskError(6,"대화상자 또는 문서 전환으로 검색을 중단했습니다")
+            hits=[str(i) for i,e in enumerate(view["elements"],1)
+                  if needle in " ".join(e["name"].casefold().split())]
+            if hits:return f"스크롤 {count}회 · 일치 번호 {', '.join(hits)}\n"+output
+            signature=self.link_signature(Path(view["image"]),view["region"])
+            if signature in seen or count==limit:
+                reason="같은 화면 반복" if signature in seen else "횟수 도달"
+                raise DeskError(1,f"스크롤 {count}회 · {reason} · 일치 항목 없음")
+            seen.add(signature)
+            self.idle()
+            # OCR can take seconds. Check for an intervening in-page dialog
+            # even when the browser has no accessibility tree.
+            check_path,check_bounds,_=self.result_frame(window,lambda:self.current(initial))
+            if self.link_signature(check_path,check_bounds)!=signature:
+                raise DeskError(6,"스크롤 전에 화면이 바뀌었습니다")
+            self.move(x,y,window)
+            self.input_controls(window)
+            fresh=self.current(initial)
+            if fresh["title"]!=initial["title"]:raise DeskError(6,"스크롤 전에 문서가 바뀌었습니다")
+            CLICK.invalidate(STATE)
+            self.observation=None
+            self.require(self.backend.scroll(0,-5 if up else 5,fresh))
+            self.pump(.32)  # Let smooth scrolling finish before sampling.
+
+    def command_result(self,argv):
+        # Capture the original identity before a failed plan clears its state.
+        initial=None if self.partial else self.expected
+        command=argv[1:2] if argv[:1]==["-q"] else argv[:1]
+        try:
+            return {"code":0,"output":self.dispatch(argv)}
+        except (DeskError,CLICK.StaleClick) as error:
+            code=error.code if isinstance(error,DeskError) else 6
+            if (code not in (1,6) or initial is None or not command
+                    or command[0] not in ("navigate","link-run","sequence","seek")):
+                raise
+            message=FUSION.redact(str(error))
+            try:
+                self.check()
+                window=self.current(initial)
+                self.show_message("입력 중단 · 현재 창 다시 확인")
+                frame=self.result_frame(window,lambda:self.current(initial))
+                output=self.observe(frame=frame)
+                self.current(initial)
+                self.check()
+                return {"code":code,"review":True,"output":message+"\n현재 창 재확인 완료 · 입력을 반복하지 마세요\n"+output}
+            except (Exception,SystemExit) as failure:
+                if (isinstance(failure,DeskError) and failure.code==3) or (STATE/"stopped").exists():
+                    raise DeskError(3,STOP) from failure
+                self.expected=self.observation=self.expected_focus=None
+                self.baseline=self.captured_view=None
+                CLICK.invalidate(STATE)
+                raise DeskError(code,message+"\n현재 창을 안전하게 다시 확인하지 못했습니다") from failure
+
     def dispatch(self,argv):
         self.quiet=bool(argv and argv[0]=="-q")
         if self.quiet:argv=argv[1:]
@@ -1012,6 +1093,7 @@ class Session:
             self.active=False;self.panel.hide();self.marks.hide();CLICK.invalidate(STATE);self.show_message("제어 끝")
             self.QtCore.QTimer.singleShot(0,self.app.quit);return "제어 끝"
         self.check()
+        if command=="seek":return self.seek(args)
         if command=="link-mark":return self.link_mark(args)
         if command=="link-run":return self.link_run(args)
         if command=="navigate":return self.navigate(args)
@@ -1223,7 +1305,7 @@ class Session:
             self.ocr_events=[]
             FUSION._RULES=None
             try:
-                result={"code":0,"output":self.dispatch(argv)}
+                result=self.command_result(argv)
             except SystemExit as error:
                 result={"code":2,"output":str(error)}
             finally:
@@ -1235,7 +1317,7 @@ class Session:
             import traceback
             traceback.print_exc()
             result={"code":2,"output":type(error).__name__+": "+str(error)}
-        if result["code"]:
+        if result["code"] and not result.get("review"):
             self.marks.target=None;self.marks.elements=[];self.marks.ripple=None;self.marks.hide()
             if result["code"]==6:
                 CLICK.invalidate(STATE);self.observation=None;self.expected=None;self.expected_focus=None
@@ -1256,6 +1338,7 @@ HELP="""desk begin [--stream] '요청' | say '설명' | status | stop | end | do
 desk see | look [--id 창ID] [--region x,y,w,h] | front [--id 창ID]
 desk shot [--full|--region x,y,w,h] | read [--window]
 desk click|dclick|rclick X Y | click-el N [--force] | click-text '이름' [N] [--force]
+desk seek '글자' X Y [최대스크롤횟수] [--up]
 desk link-mark 이름 [--confirmed 글자번호] | link-run 출발 [경유 …] 도착
 desk navigate '{"steps":[{"click":"Topics","expect":"Index"},{"click":"Index","expect":"Home"}],"stopOn":["Login"]}'
 desk sequence '[{"kind":"key","args":["primary+f"]},{"kind":"type","text":"검색어"}]'

@@ -101,6 +101,7 @@ class LinuxFlow(unittest.TestCase):
         session = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == 'Session')
         session.body = [n for n in session.body if isinstance(n, ast.FunctionDef) and n.name in ('observe', 'after', 'keywindow', 'result_frame', 'front_region')]
         self.click, self.fusion = Mock(), Mock()
+        self.fusion.redact.side_effect = lambda title: title
         self.click.intersect.side_effect = lambda a,b: a
         self.scope = {'STATE': Path(self.temp.name), 'CLICK': self.click, 'FUSION': self.fusion,
                       'STYLE': {'scanControl': '#0000ff', 'scanText': '#ffff00', 'scanDetection': '#ff00ff'},
@@ -134,6 +135,7 @@ class LinuxFlow(unittest.TestCase):
         self.assertIn('OK', output)
         self.assertIn('-marked.png', output)
         self.fusion.draw_marks.assert_called_once()
+        self.fusion.redact.assert_called_once_with(self.window['title'])
         self.assertIs(self.fusion.draw_marks.call_args.kwargs["rows"], self.fusion.ocr_rows.return_value)
         self.session.marks.scan.assert_called_once()
 
