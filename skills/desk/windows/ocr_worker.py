@@ -30,6 +30,34 @@ def start(state,session,flags):
     return True
 
 
+class RowCache:
+    """Reuse exact normalized model inputs only, never boxes or decoded labels."""
+    def __init__(self, infer, limit=256):
+        from collections import OrderedDict
+        self.infer = infer
+        self.limit = limit
+        self.entries = OrderedDict()
+        self.hits = self.total = 0
+
+    def __call__(self, batch):
+        import numpy as np
+        keys = [(row.shape, row.dtype.str, hashlib.sha256(row.tobytes()).digest()) for row in batch]
+        values = [self.entries.get(key) for key in keys]
+        missing = [i for i, v in enumerate(values) if v is None]
+        self.total += len(keys)
+        self.hits += len(keys)-len(missing)
+        if missing:
+            ids, scores = self.infer(batch if len(missing)==len(keys) else batch[missing])
+            for i, labels, confidence in zip(missing, ids, scores, strict=True):
+                values[i] = (labels.copy(), confidence.copy())
+        for key, value in zip(keys, values):
+            self.entries[key] = value
+            self.entries.move_to_end(key)
+            if len(self.entries)>self.limit:
+                self.entries.popitem(last=False)
+        return tuple(np.stack(column) for column in zip(*values))
+
+
 def serve(state,session):
     def watch():
         failures=0
@@ -54,6 +82,9 @@ def serve(state,session):
     threading.Thread(target=watch,daemon=True).start()
     key=(state/"ocr.auth").read_bytes()
     model=engine.load_engine()
+    rec = model.text_rec.session
+    cache = RowCache(rec.infer_argmax)
+    rec.infer_argmax = cache
     previous=None
     with Listener(endpoint(session),family="AF_PIPE",authkey=key) as listener:
         (state/"ocr-ready").write_text(session)
@@ -64,12 +95,13 @@ def serve(state,session):
                     data=conn.recv_bytes(128*1024*1024)
                     digest=hashlib.sha256(data).digest()
                     cached=previous is not None and previous[0]==digest
+                    cache.hits = cache.total = 0
                     if cached:rows=previous[1]
                     else:
                         previous=None
                         rows=engine.read(model,io.BytesIO(data))
                         if rows:previous=(digest,rows)
-                    conn.send_bytes(json.dumps({"rows":rows,"cached":cached}).encode())
+                    conn.send_bytes(json.dumps({"rows":rows,"cached":cached,"hits":cache.hits,"inputs":cache.total}).encode())
                     del data
             except (OSError,EOFError,ValueError):continue
 
@@ -101,7 +133,7 @@ def recognize(state,session,path,bounds,check_stop,alive):
     for x,y,width,height,text in rows:
         if x+width>w or y+height>h:raise ValueError("OCR 영역 초과")
         result.append({"box":[bounds[0]+x,bounds[1]+y,width,height],"text":text})
-    return result,response.get("cached") is True
+    return result,response.get("cached") is True,response["hits"],response["inputs"]
 
 
 if __name__=="__main__":

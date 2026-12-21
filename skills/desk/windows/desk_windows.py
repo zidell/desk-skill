@@ -365,7 +365,7 @@ def ocr(path, b, use="image"):
             if not pid_alive(read("ocr.pid")):
                 event["restart"]=True
                 if not ocr_worker.start(STATE,session["id"],BACKGROUND_FLAGS):raise OSError("OCR 준비 실패")
-            rows,cached=ocr_worker.recognize(STATE,session["id"],path,b,check_stop,lambda:pid_alive(read("ocr.pid")))
+            rows,cached,event["rec_hits"],event["rec_inputs"]=ocr_worker.recognize(STATE,session["id"],path,b,check_stop,lambda:pid_alive(read("ocr.pid")))
             if cached:event["use"]="cache"
             if not rows:event["fallback"]="empty"
         except (OSError,EOFError,ValueError,AuthenticationError) as error:
@@ -475,21 +475,28 @@ def snapshot(args=(), display=True, use_detector=True, frame=None, expected=None
             timing[name] = round((time.perf_counter()-t)*1000)
     timing = {}
     observed_epoch = CLICK.input_epoch(STATE)
-    if frame is None:
-        before = window()
-        if expected and (signature(before),observed_epoch)!=expected:raise DeskError(6,"복구 도중 창이나 입력이 바뀌었습니다")
-        b = region(args, before)
-        raw = STATE / "screen.png"
-        capture(raw, b)
-    else:
-        raw, b, before, frame_epoch = frame
-        if frame_epoch != observed_epoch:
-            raise DeskError(6, "결과 캡처 뒤 사용자 입력이 바뀌어 멈춤")
-    timing["capture"] = round((time.perf_counter()-start)*1000)
     warnings = []
     with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
-        fo = pool.submit(ocr, raw, b, "elements+image" if display else "elements")
         fa = pool.submit(timed, "uia", native, "uia", structured=True, timeout=6)
+        if frame is None:
+            raw = STATE / "screen.png"
+            if expected or "--region" in args:
+                before = window()
+                if expected and (signature(before),observed_epoch)!=expected:
+                    raise DeskError(6,"복구 도중 창이나 입력이 바뀌었습니다")
+                b = region(args, before)
+                capture(raw, b)
+            else:
+                save("focus-viz.json", {"id": uuid.uuid4().hex, "mode": "none"})
+                write("highlight", "")
+                shot = native("observe", raw, "full" if "--full" in args else "window", structured=True)
+                before, b = shot["window"], shot["box"]
+        else:
+            raw, b, before, frame_epoch = frame
+            if frame_epoch != observed_epoch:
+                raise DeskError(6, "결과 캡처 뒤 사용자 입력이 바뀌어 멈춤")
+        timing["capture"] = round((time.perf_counter()-start)*1000)
+        fo = pool.submit(ocr, raw, b, "elements+image" if display else "elements")
         fd = pool.submit(timed, "detector", detector, raw, b) if use_detector else None
         try:
             texts = fo.result()
@@ -502,6 +509,8 @@ def snapshot(args=(), display=True, use_detector=True, frame=None, expected=None
             warnings.append("OCR: " + str(e))
         try:
             uia = fa.result()
+            if signature(uia["window"]) != signature(before):
+                raise DeskError(6,"접근성 정보와 캡처의 대상 창이 다릅니다")
             if uia["partial"]:
                 warnings.append("UIA: 시간 예산 안에 일부만 읽음")
         except DeskError as e:
@@ -516,7 +525,7 @@ def snapshot(args=(), display=True, use_detector=True, frame=None, expected=None
             warnings.append("검출기: " + str(e))
     timing["parallel_end"] = round((time.perf_counter()-start)*1000)
     after = timed("verify", window)
-    if signature(before) != signature(after) or (expected and CLICK.input_epoch(STATE)!=observed_epoch):
+    if signature(before) != signature(after) or CLICK.input_epoch(STATE)!=observed_epoch:
         raise DeskError(6, "화면을 읽는 중 창이 바뀌어 결과를 사용하지 않음")
     if host_window(before):
         texts, det = [], ""

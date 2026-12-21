@@ -176,7 +176,39 @@ static class Native {
         int times=kind=="dclick"?2:1;for(int t=0;t<times;t++){GuardPress(x,y);Emit(Mouse(dn,0),hwnd,0);try{if(kind=="drag"){lockedBox=null;Move(int.Parse(a[2]),int.Parse(a[3]),hwnd);}else Thread.Sleep(30);}finally{Release(Mouse(upflag,0));}if(times==2&&t==0){Thread.Sleep(40);RebaseDouble(x,y);}}
         if(showEffect)ClickEffect(kind=="drag"?int.Parse(a[2]):x,kind=="drag"?int.Parse(a[3]):y,hwnd);
     }
-    public static void Capture(string path,int[] b,bool report=true){CheckStop();Rectangle r=Rectangle.Intersect(new Rectangle(b[0],b[1],b[2],b[3]),SystemInformation.VirtualScreen);if(r.Width<=0||r.Height<=0)throw new DeskError(2,"빈 캡처 영역");using(var bitmap=new Bitmap(r.Width,r.Height,PixelFormat.Format32bppArgb)){using(var g=Graphics.FromImage(bitmap)){g.CopyFromScreen(r.Left,r.Top,0,0,r.Size,CopyPixelOperation.SourceCopy);}bitmap.Save(path,ImageFormat.Png);}if(report)Output(new {box=new int[]{r.Left,r.Top,r.Width,r.Height},path=path});}
+    public static void Capture(string path,int[] b,bool report=true,bool maskPanel=false){
+        CheckStop();
+        Rectangle r=Rectangle.Intersect(new Rectangle(b[0],b[1],b[2],b[3]),SystemInformation.VirtualScreen);
+        if(r.Width<=0||r.Height<=0)throw new DeskError(2,"빈 캡처 영역");
+        using(var bitmap=new Bitmap(r.Width,r.Height,PixelFormat.Format32bppArgb)){
+            using(var g=Graphics.FromImage(bitmap)){
+                g.CopyFromScreen(r.Left,r.Top,0,0,r.Size,CopyPixelOperation.SourceCopy);
+                if(maskPanel){
+                    var panel=Read("panel-rect");
+                    if(panel.Length>0){
+                        int[] p=panel.Split(',').Select(int.Parse).ToArray();
+                        g.FillRectangle(Brushes.Black,p[0]-r.Left,p[1]-r.Top,p[2],p[3]);
+                    }
+                }
+            }
+            bitmap.Save(path,ImageFormat.Png);
+        }
+        if(report)Output(new {box=new int[]{r.Left,r.Top,r.Width,r.Height},path=path});
+    }
+    static void Observe(string path,bool full){
+        CheckStop();
+        var w=Window();
+        long h=(long)w["hwnd"];
+        if(h==0)throw new DeskError(6,"활성 창이 없습니다.");
+        var screen=SystemInformation.VirtualScreen;
+        int[] box=full?new[]{screen.Left,screen.Top,screen.Width,screen.Height}:VisibleBox((int[])w["box"]);
+        CleanCapture(path,box);
+        CheckStop();
+        if(GetForegroundWindow().ToInt64()!=h || Pid(new IntPtr(h))!=(uint)w["pid"] ||
+           !Bounds(new IntPtr(h)).SequenceEqual((int[])w["box"]))
+            throw new DeskError(6,"캡처 중 대상 창이 바뀜");
+        Output(new {window=w,box=box});
+    }
     class StepWindow {public long hwnd {get;set;} public uint pid {get;set;} public int[] box {get;set;} public long focus {get;set;}}
     class StepPlan {public int[] point {get;set;} public int[] box {get;set;} public string pixels {get;set;} public ClickBinding observedBinding {get;set;} public string inputEpoch {get;set;}}
     class StepRequest {public bool quiet=false; public StepRequest[] actions {get;set;} public string kind {get;set;} public string[] args {get;set;} public string text {get;set;} public StepWindow expected {get;set;} public string epoch {get;set;} public StepPlan plan {get;set;}}
@@ -186,9 +218,7 @@ static class Native {
         try{
             var clock=Stopwatch.StartNew();
             while(!File.Exists(F("focus-hidden-ack"))){CheckStop();if(clock.ElapsedMilliseconds>1000)throw new DeskError(2,"표시 레이어 숨김 확인 실패");Thread.Sleep(5);}
-            Capture(path,box,false);
-            var panel=Read("panel-rect");
-            if(panel.Length>0){int[] p=panel.Split(',').Select(int.Parse).ToArray();using(var image=new Bitmap(path))using(var clean=new Bitmap(image.Width,image.Height,PixelFormat.Format32bppArgb)){using(var g=Graphics.FromImage(clean)){g.DrawImageUnscaled(image,0,0);g.FillRectangle(Brushes.Black,p[0]-box[0],p[1]-box[1],p[2],p[3]);}image.Dispose();clean.Save(path,ImageFormat.Png);}}
+            Capture(path,box,false,true);
         }finally{File.Delete(F("focus-hidden"));}
     }
     static void ArmStep(StepPlan plan,string pre,int[] region,int x,int y){
@@ -303,17 +333,17 @@ static class Native {
         result["completed"]=request.actions.Length;Output(result);
     }
     static string Clean(string s){return (s??"").Replace('\t',' ').Replace('\r',' ').Replace('\n',' ');}
-    public static void Uia(){CheckStop();IntPtr h=GetForegroundWindow();var root=AutomationElement.FromHandle(h);var q=new Queue<AutomationElement>();q.Enqueue(root);var watch=Stopwatch.StartNew();var rows=new List<object>();var screen=SystemInformation.VirtualScreen;int count=0;
+    public static void Uia(){CheckStop();var target=Window();IntPtr h=new IntPtr((long)target["hwnd"]);if(h==IntPtr.Zero)throw new DeskError(6,"활성 창이 없습니다.");var root=AutomationElement.FromHandle(h);var q=new Queue<AutomationElement>();q.Enqueue(root);var watch=Stopwatch.StartNew();var rows=new List<object>();var screen=SystemInformation.VirtualScreen;int count=0;
         while(q.Count>0&&count++<6000&&watch.Elapsed.TotalSeconds<3){var e=q.Dequeue();try{var c=e.Current;var r=c.BoundingRectangle;bool visible=!c.IsOffscreen&&!r.IsEmpty&&r.Width>=3&&r.Height>=3;bool pass=visible&&screen.IntersectsWith(new Rectangle((int)r.X,(int)r.Y,(int)r.Width,(int)r.Height));
             if(pass&&e!=root&&PointVisible(h,(int)(r.X+r.Width/2),(int)(r.Y+r.Height/2))){string role=c.ControlType.ProgrammaticName.Replace("ControlType.","");var states=new List<string>();if(!c.IsEnabled)states.Add("비활성");object pat;
                 if(e.TryGetCurrentPattern(TogglePattern.Pattern,out pat))states.Add(((TogglePattern)pat).Current.ToggleState==ToggleState.On?"켬":"끔");
                 if(e.TryGetCurrentPattern(SelectionItemPattern.Pattern,out pat)&&((SelectionItemPattern)pat).Current.IsSelected)states.Add("선택됨");
                 if(e.TryGetCurrentPattern(ExpandCollapsePattern.Pattern,out pat)&&((ExpandCollapsePattern)pat).Current.ExpandCollapseState==ExpandCollapseState.Expanded)states.Add("펼침");
-                bool interactive=e.TryGetCurrentPattern(InvokePattern.Pattern,out pat)||e.TryGetCurrentPattern(TogglePattern.Pattern,out pat)||e.TryGetCurrentPattern(SelectionItemPattern.Pattern,out pat)||new[]{"Edit","ComboBox","Slider","TabItem","MenuItem","Hyperlink","Button","CheckBox","RadioButton","ListItem","DataItem","TreeItem","Text"}.Contains(role);
+                bool interactive=new[]{"Edit","ComboBox","Slider","TabItem","MenuItem","Hyperlink","Button","CheckBox","RadioButton","ListItem","DataItem","TreeItem","Text"}.Contains(role)||e.TryGetCurrentPattern(InvokePattern.Pattern,out pat)||e.TryGetCurrentPattern(TogglePattern.Pattern,out pat)||e.TryGetCurrentPattern(SelectionItemPattern.Pattern,out pat);
                 if(interactive){int[] box=new[]{(int)Math.Floor(r.X),(int)Math.Floor(r.Y),(int)Math.Ceiling(r.Width),(int)Math.Ceiling(r.Height)};rows.Add(new {box=box,role=role,name=c.IsPassword?"(보호된 입력칸)":Clean(c.Name),state=states.Count>0?"["+string.Join(", ",states)+"]":"",id=string.Join(".",e.GetRuntimeId()),password=c.IsPassword});}}
             var walker=TreeWalker.ControlViewWalker;var child=walker.GetFirstChild(e);while(child!=null&&q.Count<6000){q.Enqueue(child);child=walker.GetNextSibling(child);}
         }catch(ElementNotAvailableException){}catch(InvalidOperationException){}}
-        if(GetForegroundWindow()!=h)throw new DeskError(6,"화면을 읽는 중 창이 바뀜");Output(new {elements=rows,partial=q.Count>0,visited=count,focus=Focus()});}
+        if(GetForegroundWindow()!=h)throw new DeskError(6,"화면을 읽는 중 창이 바뀜");Output(new {window=target,elements=rows,partial=q.Count>0,visited=count,focus=Focus()});}
     static bool DisplayWindow(IntPtr h){
         // IsWindowVisible also reports cloaked UWP and other desktop windows.
         int cloak;
@@ -346,7 +376,7 @@ static class Native {
         }
         if(!AwaitForeground(target))throw new DeskError(1,"Windows가 창 활성화를 거부했습니다");
     }
-    [STAThread] static int Main(string[] args){Console.OutputEncoding=new UTF8Encoding(false);try{SetProcessDpiAwarenessContext(new IntPtr(-4));State=Environment.GetEnvironmentVariable("DESK_STATE")??Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),".cache","desk");Directory.CreateDirectory(State);string cmd=args[0];if(cmd=="step")Step();else if(cmd=="window")Output(Window());else if(cmd=="focus")Console.WriteLine(Focus());else if(cmd=="focus-edit-box")Output(FocusEditBox());else if(cmd=="windows")Windows();else if(cmd=="size")Output(SystemInformation.VirtualScreen);else if(cmd=="uia")Uia();else if(cmd=="capture")Capture(args[1],args[2].Split(',').Select(int.Parse).ToArray());else if(cmd=="guard-point")GuardPoint(int.Parse(args[1]),int.Parse(args[2]));else if(cmd=="click-bind")Output(BindPoint(int.Parse(args[1]),int.Parse(args[2])));else if(cmd=="open")Activate(args[1]);else if(cmd=="activate"){ActivateWindow(new IntPtr(long.Parse(args[1]))); }else if(cmd=="action"){lockedPid=uint.Parse(args[4]);lockedBox=args[5].Split(',').Select(int.Parse).ToArray();Action(args[1],args.Skip(6).ToArray(),long.Parse(args[2]),long.Parse(args[3]));}else if(cmd=="panel"){Application.EnableVisualStyles();Application.Run(new Panel());}else throw new DeskError(2,"unknown native command");return 0;}catch(DeskError e){Console.Error.WriteLine(e.Message);return e.Code;}catch(Exception e){Console.Error.WriteLine("desk-native: "+e.Message);return 2;}}
+    [STAThread] static int Main(string[] args){Console.OutputEncoding=new UTF8Encoding(false);try{SetProcessDpiAwarenessContext(new IntPtr(-4));State=Environment.GetEnvironmentVariable("DESK_STATE")??Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),".cache","desk");Directory.CreateDirectory(State);string cmd=args[0];if(cmd=="step")Step();else if(cmd=="window")Output(Window());else if(cmd=="focus")Console.WriteLine(Focus());else if(cmd=="focus-edit-box")Output(FocusEditBox());else if(cmd=="windows")Windows();else if(cmd=="size")Output(SystemInformation.VirtualScreen);else if(cmd=="uia")Uia();else if(cmd=="observe")Observe(args[1],args[2]=="full");else if(cmd=="capture")Capture(args[1],args[2].Split(',').Select(int.Parse).ToArray());else if(cmd=="guard-point")GuardPoint(int.Parse(args[1]),int.Parse(args[2]));else if(cmd=="click-bind")Output(BindPoint(int.Parse(args[1]),int.Parse(args[2])));else if(cmd=="open")Activate(args[1]);else if(cmd=="activate"){ActivateWindow(new IntPtr(long.Parse(args[1]))); }else if(cmd=="action"){lockedPid=uint.Parse(args[4]);lockedBox=args[5].Split(',').Select(int.Parse).ToArray();Action(args[1],args.Skip(6).ToArray(),long.Parse(args[2]),long.Parse(args[3]));}else if(cmd=="panel"){Application.EnableVisualStyles();Application.Run(new Panel());}else throw new DeskError(2,"unknown native command");return 0;}catch(DeskError e){Console.Error.WriteLine(e.Message);return e.Code;}catch(Exception e){Console.Error.WriteLine("desk-native: "+e.Message);return 2;}}
     public class DeskError:Exception{public int Code;public DeskError(int code,string msg):base(msg){Code=code;}}
     internal class WidgetStyle {
         Dictionary<string,object> values;
