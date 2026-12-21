@@ -206,6 +206,23 @@ class WindowsFlow(unittest.TestCase):
         self.win.CLICK = Mock()
         self.window = {'app': 'Fixture', 'title': 'Test'}
 
+    def test_mismatched_capture_and_accessibility_omit_all_output(self):
+        w = self.win
+        target = dict(hwnd=10, pid=12, box=[0,0,640,480])
+        def native(cmd, *args, **kwargs):
+            if cmd == "observe":
+                return dict(window=target, box=target["box"])
+            if cmd == "uia":
+                return dict(window=dict(target, hwnd=11), partial=False)
+            self.fail(cmd)
+        with patch.multiple(w, native=native, wait_idle=Mock(), ocr=Mock(return_value=[]),
+                            detector=Mock(return_value=""), show_scan=Mock()):
+            with self.assertRaises(w.DeskError) as error:
+                w.snapshot()
+            self.assertEqual(error.exception.code, 6)
+            w.CLICK.observe.assert_not_called()
+            w.show_scan.assert_not_called()
+
     def test_no_foreground_is_distinct_from_protected_desktop(self):
         w = self.win
         for desktop, code in [(True, 6), (False, 2)]:

@@ -521,6 +521,7 @@ def snapshot(args=(), display=True, use_detector=True, frame=None, expected=None
         try:
             det = fd.result() if fd else ""
         except Exception as e:
+            if isinstance(e, DeskError) and e.code == 3:raise
             det = ""
             warnings.append("검출기: " + str(e))
     timing["parallel_end"] = round((time.perf_counter()-start)*1000)

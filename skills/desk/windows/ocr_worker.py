@@ -133,7 +133,7 @@ def recognize(state,session,path,bounds,check_stop,alive):
     for x,y,width,height,text in rows:
         if x+width>w or y+height>h:raise ValueError("OCR 영역 초과")
         result.append({"box":[bounds[0]+x,bounds[1]+y,width,height],"text":text})
-    return result,response.get("cached") is True,response["hits"],response["inputs"]
+    return result,response.get("cached") is True,response.get("hits",0),response.get("inputs",0)
 
 
 if __name__=="__main__":
