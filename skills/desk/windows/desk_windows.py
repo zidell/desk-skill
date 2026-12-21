@@ -192,8 +192,10 @@ def wait_idle():
 
 def window():
     w = native("window", structured=True)
-    if not w["desktop"] or not w["hwnd"]:
-        raise DeskError(2, "보호된 데스크톱·잠금 화면에서는 사용자에게 넘겨 주세요.")
+    if not w["desktop"]:
+        raise DeskError(2, "기본 입력 데스크톱에 접근할 수 없습니다. 보호 화면 여부를 확인하세요.")
+    if not w["hwnd"]:
+        raise DeskError(6, "기본 데스크톱에 활성 창이 없습니다. 창 전환을 확인하세요.")
     return w
 
 
