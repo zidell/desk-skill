@@ -680,7 +680,7 @@ def redact_rows(rows, labels=None):
     return masked
 
 
-def redact_rects(rows):
+def redact_rects(rows, *, whole_lines=False):
     """Screen-point rectangles over the hidden middle of each OCR line that redact() changes.
 
     rows: [(box [x, y, w, h] in screen points, text)]. redact() keeps the length, so the hidden
@@ -688,6 +688,10 @@ def redact_rects(rows):
     rects = []
     rows = list(rows)
     for (box, text), masked in zip(rows, redact_rows(rows)):
+        if whole_lines and masked != text:
+            x,y,w,h=box
+            rects.append([x-3,y-3,w+6,h+6])
+            continue
         if masked == text or len(masked) != len(text):
             continue
         hidden = [i for i, (a, b) in enumerate(zip(text, masked)) if a != b]
@@ -704,9 +708,9 @@ def redact_rects(rows):
     return rects
 
 
-def redact_image(image, rows, ox, oy, pw, out=None):
+def redact_image(image, rows, ox, oy, pw, out=None, *, whole_lines=False):
     """Paint over redacted spans in an image of the screen region starting at (ox, oy), pw points wide."""
-    rects = redact_rects(rows)
+    rects = redact_rects(rows, whole_lines=whole_lines)
     if not rects:
         if out and out != image:
             import shutil
@@ -944,7 +948,7 @@ def fuse(ocr_path, ax_path, det_path):
     return elements
 
 
-def draw_marks(elements, image, ox, oy, pw, out, *, rows, colors=None):
+def draw_marks(elements, image, ox, oy, pw, out, *, rows, colors=None, whole_lines=False):
     from PIL import Image, ImageDraw, ImageFont
 
     with Image.open(image) as source:
@@ -975,7 +979,7 @@ def draw_marks(elements, image, ox, oy, pw, out, *, rows, colors=None):
     del dr, overlay
     if shrink < 1:
         im = im.resize((int(im.width * shrink), int(im.height * shrink)), Image.Resampling.LANCZOS)
-    paint_redactions(im, redact_rects(rows), ox, oy, pw)
+    paint_redactions(im, redact_rects(rows, whole_lines=whole_lines), ox, oy, pw)
     im.save(out, compress_level=1)
 
 

@@ -7,6 +7,7 @@ OS별로 실제로 확인한 환경과 결과, 아직 확인하지 않은 조건
 
 | 변경 | macOS | Windows | Linux |
 |---|---|---|---|
+| Linux PP-OCRv5 선택 설치 | 직접 실행 — M4 합성 이미지로 기존 Vision과 독립 모델 비교, 앱 제어 미검증 | 직접 실행 — Windows 11 합성 이미지로 WinRT와 독립 모델 비교, 앱 제어 미검증 | 직접 실행 — KDE Wayland·PipeWire·Chrome 한영 문서, 4회 탐색, 영역·빈 결과·캐시·가림. X11·Spectacle은 코드만. [조건과 결과](linux.md#openvino-선택-설치) |
 | Linux 스크롤 부분 인식 | 코드만 — 새 옵션 미지원 | 코드만 — 새 옵션 미지원 | 직접 실행 — KDE Wayland·PipeWire·Chrome 공개 목차. 위쪽 이동은 모의 검사, X11·Spectacle은 코드만. [측정과 한계](linux.md#긴-문서의-부분-인식) |
 | Linux 본문 탐색과 중단 복구 | 코드만 — 새 명령 미지원 | 코드만 — 새 명령 미지원 | 직접 실행 — KDE Wayland·PipeWire·Chrome 목차, 위·아래 탐색과 접근성 누락 복구. 모의 검사 11개. X11·Spectacle은 코드만. [측정과 한계](linux.md#본문-탐색과-중단-복구) |
 | Linux 확인한 링크 경로 | 코드만 — 새 명령 미지원 | 코드만 — 새 명령 미지원 | 직접 실행 — KDE Wayland·PipeWire·Chrome 공개 문서 2단계 7회 완료. 출발·도착 불일치 중단, 모의 검증 8개. X11과 Spectacle은 코드만. [조건과 한계](linux.md#확인한-링크-경로) |

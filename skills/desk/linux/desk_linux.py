@@ -97,6 +97,7 @@ def run(argv, pump=None, timeout=15, input_data=None, on_started=None):
 
 
 def doctor():
+    import openvino_ocr
     import importlib.util
     import shutil
     session=os.environ.get("XDG_SESSION_TYPE", "wayland" if os.environ.get("WAYLAND_DISPLAY") else "x11")
@@ -106,6 +107,7 @@ def doctor():
         lines.append(name+": "+("installed" if importlib.util.find_spec(name) else "missing"))
     for name in ("tesseract","cmake","c++","spectacle","pkg-config"):
         lines.append(name+": "+str(shutil.which(name) or "missing"))
+    lines.append("OCR: "+("PP-OCRv5 / OpenVINO CPU" if openvino_ocr.enabled() else "Tesseract (선택 설치 → desk setup --openvino)"))
     if shutil.which("tesseract"):
         langs=subprocess.run(["tesseract","--list-langs"],capture_output=True,text=True,timeout=5).stdout.splitlines()[1:]
         lines.append("OCR languages: "+", ".join(langs))
@@ -133,6 +135,7 @@ def doctor():
 
 class Session:
     ocr_cache=None
+    ocr_worker=None
     baseline=None
     captured_view=None
     access_incomplete=False
@@ -147,6 +150,10 @@ class Session:
         self.backend=None;self.active=False;self.busy=False;self.lines=[];self.warnings=[];self.last_activity=0;self.last_epoch=None
         from accessibility_worker import AccessibilityWorker
         self.accessibility_worker=AccessibilityWorker()
+        import openvino_ocr
+        if openvino_ocr.enabled():
+            self.ocr_worker=openvino_ocr.worker()
+            self.app.aboutToQuit.connect(self.ocr_worker.close)
         self.app.aboutToQuit.connect(self.accessibility_worker.close)
         self.quiet=False;self.observation=None;self.expected=None;self.expected_focus=None
         self.popup_pending=False;self.occluded_panel_box=None;self.ocr_languages=None
@@ -282,6 +289,9 @@ class Session:
         self.show_message("시작 준비 · "+label)
         self.panel.show();self.pump(.08)
         try:
+            if self.ocr_worker:
+                try:self.ocr_worker.start()
+                except OSError:pass  # Retry at first read, then use Tesseract.
             self.backend.start()
             self.place_panel();self.pump(.05)
             if (STATE/"stopped").exists():raise DeskError(3,STOP)
@@ -449,15 +459,38 @@ class Session:
         key=(tuple(bounds),hashlib.sha256(path.read_bytes()).digest())
         if self.ocr_cache and self.ocr_cache[0]==key:
             event["use"]="cache"
-            lines=self.ocr_cache[1]
+            lines,engine=self.ocr_cache[1:]
             if on_started:on_started()
         else:
             self.ocr_cache=None
-            lines=self._ocr_lines(path,bounds,on_started)
-            if lines:self.ocr_cache=(key,lines)
-        if "kor" not in self.ocr_languages:self.warnings.append("한국어 OCR 모델 없음: 영어 OCR만 사용합니다")
+            lines=None
+            engine="tesseract"
+            if self.ocr_worker:
+                import openvino_ocr
+                def started():
+                    nonlocal on_started
+                    fn,on_started=on_started,None
+                    if fn:fn()
+                try:
+                    lines=openvino_ocr.recognize(self.ocr_worker,path,bounds,self.ocr_pump,started)
+                    if lines:engine="openvino"
+                    else:event["fallback"]="empty"
+                except (OSError,EOFError,ValueError) as error:
+                    event["fallback"]=type(error).__name__
+                if not lines:
+                    self.check()
+                    self.warnings.append("OpenVINO 결과가 없거나 실패해 Tesseract로 다시 확인합니다")
+            if not lines:lines=self._ocr_lines(path,bounds,on_started)
+            if lines:self.ocr_cache=(key,lines,engine)
+        event["engine"]=engine
+        if engine=="tesseract" and "kor" not in self.ocr_languages:
+            self.warnings.append("한국어 OCR 모델 없음: 영어 OCR만 사용합니다")
         event["rows"]=len(lines)
         return lines
+
+    def ocr_pump(self,seconds):
+        self.pump(seconds)
+        self.check()
 
     def ocr_language(self):
         languages=self.ocr_languages
@@ -588,13 +621,15 @@ class Session:
         if recognize:
             palette={key:tuple(int(STYLE[name][i:i+2],16) for i in (1,3,5)) for key,name in (("A","scanControl"),("O","scanText"),("D","scanDetection"))}
             FUSION.draw_marks(elements,str(path),bounds[0],bounds[1],bounds[2],str(marked),
-                              colors=palette,rows=FUSION.ocr_rows(STATE/"ocr.tsv"))
+                              colors=palette,rows=FUSION.ocr_rows(STATE/"ocr.tsv"),
+                              whole_lines=bool(getattr(self,"ocr_worker",None)))
         else:
             # The raw capture stays the click evidence; the agent gets a copy with secrets painted over.
             marked=path.with_name(path.stem+"-shown.png")
             tsv=STATE/"shot-ocr.tsv";tsv.write_text("\n".join(self.ocr_lines(path,bounds,"image")))
             rows=FUSION.ocr_rows(tsv)
-            FUSION.redact_image(str(path),rows,bounds[0],bounds[1],bounds[2],out=str(marked))
+            FUSION.redact_image(str(path),rows,bounds[0],bounds[1],bounds[2],out=str(marked),
+                                whole_lines=bool(getattr(self,"ocr_worker",None)))
         if recognize and not window.get("popups"):
             self.marks.scan(elements,self.backend.region);self.place_marks()
         result=[f"→ {window['app']} · {FUSION.redact(window['title'])}", "region: "+",".join(map(str,bounds)), "image: "+str(marked)]
@@ -1015,6 +1050,20 @@ class Session:
         result=scroll_ocr.probe(previous[2],self.captured_view[2],up)
         if not result:return False
         image,dy,pixels=result
+        if self.ocr_worker:
+            import openvino_ocr,tempfile
+            event={"use":"seek-probe","engine":"openvino","shift":dy,"pixels":pixels,"rows":None}
+            self.ocr_events.append(event)
+            with tempfile.NamedTemporaryFile(dir=STATE,suffix=".png") as tmp:
+                image.save(tmp,format="PNG",compress_level=1)
+                tmp.flush()
+                try:
+                    lines=openvino_ocr.recognize(self.ocr_worker,tmp.name,bounds,self.ocr_pump)
+                except (OSError,EOFError,ValueError):
+                    return False
+            event["rows"]=len(lines)
+            text=" ".join(line.split("\t",1)[1] for line in lines)
+            return bool(lines) and needle not in " ".join(text.casefold().split())
         lang=self.ocr_language()
         bands=scroll_ocr.bands(image,dy,min(3,os.cpu_count() or 1))
         event={"use":"seek-probe","shift":dy,"pixels":pixels,"bands":len(bands),"rows":None}
@@ -1374,6 +1423,7 @@ class Session:
         finally:connection.close()
 
     def close(self):
+        if self.ocr_worker:self.ocr_worker.close()
         self.accessibility_worker.close()
         if self.backend:self.backend.close();self.backend=None
         self.listener.close();socket_path().unlink(missing_ok=True);self.panel.hide();self.marks.hide()
@@ -1428,6 +1478,8 @@ def main(argv):
     if argv[0]=="doctor":return doctor()
     if argv[0] in ("install","setup"):
         # install: launcher and skill links only. setup: also the local runtime and OCR models.
+        if argv==["setup","--openvino"]:
+            return subprocess.call([sys.executable,str(ROOT/"linux/setup_linux.py"),"--openvino"])
         flags=["--install-only"] if argv[0]=="install" else ["--runtime","--ocr",*argv[1:]]
         return subprocess.call([sys.executable,str(Path(__file__).resolve().parent/"setup_linux.py"),*flags])
     if argv[0]=="log":

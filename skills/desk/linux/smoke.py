@@ -171,7 +171,7 @@ class Evidence(unittest.TestCase):
             session.recognize(self.image,[0,0,400,200],{})
             elements,_=session.recognize(self.image,[0,0,400,200],{})
         self.assertEqual(run.call_count,2)
-        self.assertEqual(session.ocr_events,[{"use":"elements+image","rows":2},{"use":"cache","rows":2}])
+        self.assertEqual(session.ocr_events,[{"use":"elements+image","rows":2,"engine":"tesseract"},{"use":"cache","rows":2,"engine":"tesseract"}])
         self.assertEqual([e["name"] for e in elements],['"','다슈'])
         self.assertEqual(len((self.state/"ocr.tsv").read_text().splitlines()),2)
     def test_ocr_cache_rechecks_controls_and_masks(self):

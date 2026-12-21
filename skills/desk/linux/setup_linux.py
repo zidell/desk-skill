@@ -127,6 +127,7 @@ def headers():
 
 def main():
     parser=argparse.ArgumentParser()
+    parser.add_argument("--openvino",action="store_true",help="install isolated PP-OCRv5 CPU runtime")
     parser.add_argument("--runtime",action="store_true",help="prepare local Python environment")
     parser.add_argument("--ocr",action="store_true",help="download local Korean/English OCR models")
     parser.add_argument("--headers",action="store_true",help="extract matching LayerShellQt headers locally (Debian/Ubuntu)")
@@ -136,6 +137,10 @@ def main():
         install();return
     CACHE.mkdir(parents=True,exist_ok=True,mode=0o700)
     if options.runtime:runtime()
+    if options.openvino:
+        import openvino_ocr
+        openvino_ocr.install()
+        if not (options.runtime or options.ocr or options.headers):return
     if options.headers:headers()
     if options.ocr:korean()
     install()
