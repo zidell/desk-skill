@@ -76,6 +76,58 @@ class ActiveWindowTests(unittest.TestCase):
         s.captured_view=(s.keywindow(dict(self.window,id="different")),transform,old)
         with self.assertRaises(desk.DeskError):s.check_outside(self.window,region)
 
+    def caret_case(self):
+        s=self.s
+        s.backend.stream=True
+        editor=dict(role="AXTextField",focused=True,enabled=True,box=[200,180,80,36],id="field")
+        s.input_controls=Mock(return_value=[editor])
+        old=Image.new("RGB",(400,300),"white")
+        s.baseline=(s.keywindow(self.window),(100,100,1,1),old)
+        change=old.copy()
+        change.paste("black",(130,90,131,108))
+        s.captured_view=(*s.baseline[:2],change)
+        def resample(bounds):
+            s.captured_view=s.baseline
+            return "fresh",bounds
+        s.capture.side_effect=resample
+        region=[110,110,40,40]
+        return lambda:s.check_outside(self.window,region,frame=("old",region))
+
+    def test_caret_requires_new_frame_and_replaces_ocr_input(self):
+        check=self.caret_case()
+        self.assertEqual(check(),("fresh",[110,110,40,40]))
+        self.s.capture.assert_called_once()
+
+    def test_persistent_line_is_not_ignored(self):
+        check=self.caret_case()
+        self.s.capture.side_effect=lambda bounds:("fresh",bounds)
+        with self.assertRaises(desk.DeskError):check()
+        self.assertEqual(self.s.capture.call_count,2)
+
+    def test_editor_replaced_during_resample(self):
+        check=self.caret_case()
+        editor=self.s.input_controls.return_value[0]
+        self.s.input_controls.side_effect=[[editor],[dict(editor,id="other")]]
+        with self.assertRaises(desk.DeskError):check()
+
+    def test_unfocused_or_unknown_editor_cannot_trigger_retry(self):
+        for reason in ("focus","dialog","access","native","extra"):
+            check=self.caret_case()
+            self.s.dialogs=["dialog"] if reason=="dialog" else []
+            self.s.access_incomplete=reason=="access"
+            if reason=="focus":self.s.input_controls.return_value[0]["focused"]=False
+            if reason=="native":self.s.backend.stream=False
+            if reason=="extra":self.s.captured_view[2].putpixel((160,100),(0,0,0))
+            with self.assertRaises(desk.DeskError):check()
+            self.s.capture.assert_not_called()
+
+    def test_stop_during_resample(self):
+        check=self.caret_case()
+        self.s.capture.side_effect=desk.DeskError(3,"stop")
+        with self.assertRaises(desk.DeskError) as error:check()
+        self.assertEqual(error.exception.code,3)
+
+
     def test_new_modal_blocks_return_even_without_previous_focus(self):
         s=self.s
         s.expected=self.window

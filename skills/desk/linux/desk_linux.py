@@ -274,6 +274,10 @@ class Session:
             from x11 import X11
             self.backend=X11(STATE,self.pump)
         else:raise DeskError(2,"지원하지 않는 디스플레이 세션: "+session)
+        if getattr(self.backend,"stream",False):
+            self.panel_opacity=self.QtWidgets.QGraphicsOpacityEffect(self.panel)
+            self.panel_opacity.setOpacity(1)
+            self.panel.setGraphicsEffect(self.panel_opacity)
         self.show_message("시작 준비 · "+label)
         self.panel.show();self.pump(.08)
         try:
@@ -296,19 +300,41 @@ class Session:
         from resources import prune_shots
         protected=[self.observation["image"]] if self.observation else []
         prune_shots(STATE/"shots",protected)
-        if getattr(self.backend,"stream",False):self.backend.discard_pending()
-        self.marks.hidden_for_capture=True;self.marks.hide()
+        streaming=getattr(self.backend,"stream",False) is True
         active=self.backend.snapshot()
         keep_panel=self.popup_pending or bool(active.get("popups"))
-        if not keep_panel:self.panel.hide()
-        self.pump(.07)
+        if streaming:self.backend.discard_pending()
+        self.marks.hidden_for_capture=True
         try:
+            if streaming:
+                # Unmapping starts a compositor animation visible to PipeWire.
+                # Paint both surfaces clear in place before sampling instead.
+                self.marks.update()
+                if not keep_panel:self.panel_opacity.setOpacity(0)
+                # A later frame in the same transition often has no marks left.
+                # Only use the short path if the panel is outside both crops.
+                settle=.22
+                if region and active.get("box") and not self.marks.isVisible():
+                    screen=self.app.primaryScreen().geometry()
+                    top=screen.y()+screen.height()-STYLE["height"]-STYLE["bottomMargin"]
+                    if self.layer and all(box[1]+box[3]<top for box in (region,active["box"])):
+                        settle=.07
+                self.pump(settle)
+            else:
+                self.marks.hide()
+                if not keep_panel:self.panel.hide()
+                self.pump(.07)
+            if (STATE/"stopped").exists():raise DeskError(3,STOP)
             image,bounds=self.backend.capture()
         except RuntimeError:
             if (STATE/"stopped").exists():raise DeskError(3,STOP)
             raise
         finally:
-            if not keep_panel and self.active and not (STATE/"stopped").exists():self.panel.show();self.place_panel();self.pump(.01)
+            if streaming:
+                self.marks.hide()
+                if not keep_panel:self.panel_opacity.setOpacity(1)
+            elif not keep_panel and self.active and not (STATE/"stopped").exists():
+                self.panel.show();self.place_panel();self.pump(.01)
             self.marks.hidden_for_capture=False
         self.occluded_panel_box=None
         if keep_panel:
@@ -348,7 +374,7 @@ class Session:
         path=STATE/"shots"/(uuid.uuid4().hex+".png");image.save(path,compress_level=1)
         return path,bounds
 
-    def check_outside(self,window,region,tolerance=0):
+    def check_outside(self,window,region,tolerance=0,*,frame=None,retries=2):
         from PIL import ImageChops
         before,now=self.baseline,self.captured_view
         if (window.get("popups") or not before or not now or before[:2]!=now[:2]
@@ -358,8 +384,29 @@ class Session:
         x,y,w,h=region
         diff=ImageChops.difference(before[2],now[2])
         diff.paste((0,0,0),(round((x-ox)*sx),round((y-oy)*sy),round((x+w-ox)*sx),round((y+h-oy)*sy)))
-        if any(high>tolerance for _,high in diff.getextrema()):
-            raise DeskError(6,"영역 밖 화면이 바뀌었습니다. desk see로 대화상자 여부를 확인하세요")
+        if all(high<=tolerance for _,high in diff.getextrema()):return frame
+        # A thin vertical change inside the focused editor may be a blinking
+        # caret. Never ignore pixels: require a fresh matching frame before use.
+        if frame and retries and getattr(self.backend,"stream",False) is True:
+            if tolerance:diff=diff.point(lambda v:255 if v>tolerance else 0)
+            left,top,right,bottom=diff.getbbox()
+            if right-left<=math.ceil(2*sx) and bottom-top>=6*sy:
+                line=[ox+left/sx,oy+top/sy,(right-left)/sx,(bottom-top)/sy]
+                editor=self.caret_editor(window,line)
+                if editor:
+                    _,bounds=frame
+                    path,fresh=self.capture(bounds)
+                    self.current(window)
+                    if fresh!=bounds or not CLICK.same_binding(editor,self.caret_editor(window,line)):
+                        raise DeskError(6,"입력칸 또는 캡처 영역이 바뀌었습니다. desk see로 확인하세요")
+                    return self.check_outside(window,region,tolerance,frame=(path,fresh),retries=retries-1)
+        raise DeskError(6,"영역 밖 화면이 바뀌었습니다. desk see로 대화상자 여부를 확인하세요")
+
+    def caret_editor(self,window,line):
+        self.current(window)
+        fields=[b for b in self.input_controls(window) if b.get("focused") and b["enabled"]
+                and b["role"]=="AXTextField" and CLICK.intersect(b["box"],line)==line]
+        if not self.dialogs and not self.access_incomplete and len(fields)==1:return fields[0]
 
     def input_controls(self,window):
         controls=self.accessibility(window)
@@ -510,7 +557,8 @@ class Session:
             path,bounds,window=frame
             self.current(window)
         for attempt in range(2):
-            if region is not None and (recognize or self.baseline):self.check_outside(window,bounds)
+            if region is not None and (recognize or self.baseline):
+                path,bounds=self.check_outside(window,bounds,frame=(path,bounds))
             elements,bindings=self.recognize(path,bounds,window) if recognize else ([],[])
             fresh=self.current(window)
             if frame is None or (window["title"]==fresh["title"] and window.get("popups")==fresh.get("popups")):
@@ -576,8 +624,8 @@ class Session:
     def approach(self,x,y,window,requested=None,verify=None):
         token=CLICK.prepare(STATE,[x,y],self.keywindow(window),requested)
         path,bounds=self.capture(self.observation["region"])
-        if verify:self.check_outside(window,requested,CLICK.PIXEL_TOLERANCE)
-        elif self.partial:self.check_outside(window,bounds)
+        if verify:path,bounds=self.check_outside(window,requested,CLICK.PIXEL_TOLERANCE,frame=(path,bounds))
+        elif self.partial:path,bounds=self.check_outside(window,bounds,frame=(path,bounds))
         controls=self.input_controls(window)
         if verify:verify(controls)
         binding=self.binding_at(controls,x,y)
@@ -651,8 +699,8 @@ class Session:
         if window is None and self.expected is None:raise DeskError(6,"desk see/shot으로 대상 창을 먼저 확인하세요")
         window=self.current(window or self.expected)
         if self.partial:
-            _,bounds=self.capture(self.partial)
-            self.check_outside(window,bounds)
+            path,bounds=self.capture(self.partial)
+            self.check_outside(window,bounds,frame=(path,bounds))
         controls=self.input_controls(window)
         if self.expected_focus and not (repeat>1 and combo.lower() in ("ctrl","control","primary")):
             focus=next((b for b in controls if b.get("focused")),None)

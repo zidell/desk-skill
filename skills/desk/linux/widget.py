@@ -66,6 +66,7 @@ class Marks(QtWidgets.QWidget):
         else:self.hide()
 
     def paintEvent(self,event):
+        if self.hidden_for_capture:return
         p=QtGui.QPainter(self);p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
         ox,oy=self.region[:2]
         def rect(box,color,width=2):

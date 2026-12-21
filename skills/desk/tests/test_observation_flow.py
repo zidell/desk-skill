@@ -112,7 +112,7 @@ class LinuxFlow(unittest.TestCase):
         s = self.session
         s.dialogs = ()
         s.captured_view = None
-        s.check_outside = Mock()
+        s.check_outside = Mock(side_effect=lambda *args, frame: frame)
         s.input_controls = Mock(return_value=[])
         s.quiet = False
         s.current = Mock(return_value=self.window)
