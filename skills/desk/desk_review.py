@@ -18,7 +18,7 @@ STATE = Path(os.environ.get("DESK_STATE", Path.home() / ".cache/desk")).expandus
 DIRECTORY = STATE / "logs"
 RETENTION = 24 * 3600
 COMMANDS = set("""begin end stop status say handoff see shot look front read find wait-for
-click-text click-el click dclick rclick drag scroll touch-scroll move key type sequence
+click-text click-el click dclick rclick drag scroll touch-scroll move key type sequence navigate
 open windows ask ask-ref ask-report wait""".split())
 
 
