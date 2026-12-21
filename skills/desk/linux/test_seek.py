@@ -40,6 +40,24 @@ class SearchTests(unittest.TestCase):
         self.s.backend.scroll.assert_not_called()
         self.s.click.assert_not_called()
 
+    def test_probe_cannot_publish_partial_results(self):
+        self.pages=["intro","middle","List example"]
+        self.s.captured_view=None
+        self.s.seek_miss=Mock(side_effect=[True,False])
+        result=self.s.command_result(["seek","--fast",*self.args[1:]])
+        self.assertIn("스크롤 2회",result["output"])
+        self.assertEqual(self.s.observe.call_count,2)
+        self.assertEqual(self.s.seek_miss.call_count,2)
+        self.s.click.assert_not_called()
+
+    def test_limit_always_reads_full_view(self):
+        self.s.captured_view=None
+        self.s.seek_miss=Mock(return_value=True)
+        result=self.s.command_result(["seek","--fast",*self.args[1:],"1"])
+        self.assertEqual(result["code"],0)
+        self.assertEqual(self.s.observe.call_count,2)
+        self.s.seek_miss.assert_not_called()
+
     def test_next_page(self):
         result=self.s.command_result(self.args)
         self.assertIn("스크롤 1회 · 일치 번호 1",result["output"])

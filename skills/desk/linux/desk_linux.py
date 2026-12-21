@@ -459,13 +459,17 @@ class Session:
         event["rows"]=len(lines)
         return lines
 
+    def ocr_language(self):
+        languages=self.ocr_languages
+        return "kor+eng" if "kor" in languages and "eng" in languages else "eng" if "eng" in languages else languages[0]
+
     def _ocr_lines(self, path, bounds, on_started):
         """Tesseract lines as "x,y,w,h<TAB>text" in screen coordinates."""
         if not self.ocr_languages:
             self.ocr_languages=run(["tesseract","--list-langs"],self.pump,timeout=5).splitlines()[1:]
         languages=self.ocr_languages
         if not languages:raise DeskError(2,"사용할 수 있는 OCR 언어 모델이 없습니다")
-        language="kor+eng" if "kor" in languages and "eng" in languages else "eng" if "eng" in languages else languages[0]
+        language=self.ocr_language()
         from PIL import Image
         import ocr_bands
         options=["stdout","-l",language,"--psm","11","-c","tessedit_create_tsv=1"]
@@ -998,12 +1002,43 @@ class Session:
             result=self.dispatch((["-q"] if intermediate or quiet else [])+step)
         return result
 
+    def seek_miss(self,previous,frame,needle,up):
+        # Only a negative result can skip a full observation. Never expose
+        # partial text, boxes or pixels to the agent or the click cache.
+        import ocr_bands,scroll_ocr
+        path,bounds,window=frame
+        if not previous or not self.captured_view or previous[:2]!=self.captured_view[:2]:
+            return False
+        if any(abs(x-y)>1 for x,y in zip(self.front_region(window),bounds)) or window.get("popups"):return False
+        controls=self.input_controls(window)
+        if self.dialogs or controls:return False
+        result=scroll_ocr.probe(previous[2],self.captured_view[2],up)
+        if not result:return False
+        image,dy,pixels=result
+        lang=self.ocr_language()
+        bands=scroll_ocr.bands(image,dy,min(3,os.cpu_count() or 1))
+        event={"use":"seek-probe","shift":dy,"pixels":pixels,"bands":len(bands),"rows":None}
+        self.ocr_events.append(event)
+        def scan(data,offset):
+            text=run(["tesseract","stdin","stdout","-l",lang,"--psm","11"],timeout=20,input_data=data)
+            return text.splitlines()
+        try:
+            lines=ocr_bands.recognize(image,bands,scan,self.pump,None)
+        except DeskError as error:
+            if error.code!=2:raise
+            return False
+        event["rows"]=len(lines)
+        text=" ".join(" ".join(lines).casefold().split())
+        return bool(text) and needle not in text
+
     def seek(self,args):
         """Search visible pages only. Return the matched view without clicking."""
+        fast=args[:1]==["--fast"]
+        if fast:args=args[1:]
         up=args[-1:]==["--up"]
         if up:args=args[:-1]
         if self.quiet or len(args) not in (3,4) or not args[0].strip():
-            raise DeskError(2,"desk seek '글자' X Y [횟수] [--up]")
+            raise DeskError(2,"desk seek [--fast] '글자' X Y [횟수] [--up]")
         try:
             x,y=map(float,args[1:3])
             limit=int(args[3]) if len(args)==4 else 3
@@ -1017,20 +1052,30 @@ class Session:
             raise DeskError(2,"스크롤 위치가 활성 창 밖입니다")
         needle=" ".join(args[0].casefold().split())
         seen=set()
+        previous=None
         for count in range(limit+1):
             self.show_message(f"본문 찾기 · 스크롤 {count}/{limit}회")
             window=self.current(initial)
             if window.get("popups"):raise DeskError(6,"팝업이 있어 검색을 중단했습니다")
             frame=self.result_frame(window,lambda:self.current(initial))
-            output=self.observe(frame=frame)
-            view=self.observation
+            signature=self.link_signature(*frame[:2]) if fast and 0<count<limit else None
+            if frame[2]["title"]!=initial["title"]:
+                raise DeskError(6,"문서 전환으로 검색을 중단했습니다")
+            skip=(fast and 0<count<limit and signature not in seen
+                  and self.seek_miss(previous,frame,needle,up))
+            if not skip:
+                output=self.observe(frame=frame)
+                view=self.observation
+                if signature is None or str(frame[0])!=view["image"]:
+                    signature=self.link_signature(Path(view["image"]),view["region"])
             window=self.current(initial)
             if self.dialogs or window["title"]!=initial["title"]:
                 raise DeskError(6,"대화상자 또는 문서 전환으로 검색을 중단했습니다")
-            hits=[str(i) for i,e in enumerate(view["elements"],1)
-                  if needle in " ".join(e["name"].casefold().split())]
-            if hits:return f"스크롤 {count}회 · 일치 번호 {', '.join(hits)}\n"+output
-            signature=self.link_signature(Path(view["image"]),view["region"])
+            if not skip:
+                hits=[str(i) for i,e in enumerate(view["elements"],1)
+                      if needle in " ".join(e["name"].casefold().split())]
+                if hits:return f"스크롤 {count}회 · 일치 번호 {', '.join(hits)}\n"+output
+            if fast:previous=self.captured_view
             if signature in seen or count==limit:
                 reason="같은 화면 반복" if signature in seen else "횟수 도달"
                 raise DeskError(1,f"스크롤 {count}회 · {reason} · 일치 항목 없음")
@@ -1338,7 +1383,7 @@ HELP="""desk begin [--stream] '요청' | say '설명' | status | stop | end | do
 desk see | look [--id 창ID] [--region x,y,w,h] | front [--id 창ID]
 desk shot [--full|--region x,y,w,h] | read [--window]
 desk click|dclick|rclick X Y | click-el N [--force] | click-text '이름' [N] [--force]
-desk seek '글자' X Y [최대스크롤횟수] [--up]
+desk seek [--fast] '글자' X Y [최대스크롤횟수] [--up]
 desk link-mark 이름 [--confirmed 글자번호] | link-run 출발 [경유 …] 도착
 desk navigate '{"steps":[{"click":"Topics","expect":"Index"},{"click":"Index","expect":"Home"}],"stopOn":["Login"]}'
 desk sequence '[{"kind":"key","args":["primary+f"]},{"kind":"type","text":"검색어"}]'

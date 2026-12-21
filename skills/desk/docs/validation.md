@@ -7,6 +7,7 @@ OS별로 실제로 확인한 환경과 결과, 아직 확인하지 않은 조건
 
 | 변경 | macOS | Windows | Linux |
 |---|---|---|---|
+| Linux 스크롤 부분 인식 | 코드만 — 새 옵션 미지원 | 코드만 — 새 옵션 미지원 | 직접 실행 — KDE Wayland·PipeWire·Chrome 공개 목차. 위쪽 이동은 모의 검사, X11·Spectacle은 코드만. [측정과 한계](linux.md#긴-문서의-부분-인식) |
 | Linux 본문 탐색과 중단 복구 | 코드만 — 새 명령 미지원 | 코드만 — 새 명령 미지원 | 직접 실행 — KDE Wayland·PipeWire·Chrome 목차, 위·아래 탐색과 접근성 누락 복구. 모의 검사 11개. X11·Spectacle은 코드만. [측정과 한계](linux.md#본문-탐색과-중단-복구) |
 | Linux 확인한 링크 경로 | 코드만 — 새 명령 미지원 | 코드만 — 새 명령 미지원 | 직접 실행 — KDE Wayland·PipeWire·Chrome 공개 문서 2단계 7회 완료. 출발·도착 불일치 중단, 모의 검증 8개. X11과 Spectacle은 코드만. [조건과 한계](linux.md#확인한-링크-경로) |
 | KDE 화면 공유 패널·커서 재확인 | 코드만 — 해당 없음 | 코드만 — 해당 없음 | 직접 실행 — PipeWire 고정 화면, 입력 커서, Chrome 문서 2종, KDE 도움말 4단계 이동, 가상 암호창·창 내부 확인 표시로 입력 중단. 패널 복구·지속 변화·입력칸 교체는 모의 검사. Spectacle은 Chrome 일반 창 직접 실행, X11은 코드만. [조건별 결과](linux.md#pipewire-캡처와-입력-커서-검증) |
