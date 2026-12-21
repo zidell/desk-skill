@@ -206,6 +206,14 @@ class WindowsFlow(unittest.TestCase):
         self.win.CLICK = Mock()
         self.window = {'app': 'Fixture', 'title': 'Test'}
 
+    def test_no_foreground_is_distinct_from_protected_desktop(self):
+        w = self.win
+        for desktop, code in [(True, 6), (False, 2)]:
+            with patch.object(w, "native", return_value=dict(desktop=desktop, hwnd=0)):
+                with self.assertRaises(w.DeskError) as error:
+                    w.window()
+                self.assertEqual(error.exception.code, code)
+
     def test_quiet_sequence_skips_result_capture_processing(self):
         w = self.win
         result = dict(closed=False, after=self.window, quiet=True)

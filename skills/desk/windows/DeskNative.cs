@@ -38,6 +38,8 @@ static class Native {
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
     [DllImport("user32.dll")] static extern bool IsWindowEnabled(IntPtr h);
     [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc f,IntPtr p);
+    [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr hwnd,int attr,out int value,int size);
+    [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
     [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h,int cmd);
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
     [DllImport("user32.dll")] static extern bool BringWindowToTop(IntPtr h);
@@ -312,22 +314,37 @@ static class Native {
             var walker=TreeWalker.ControlViewWalker;var child=walker.GetFirstChild(e);while(child!=null&&q.Count<6000){q.Enqueue(child);child=walker.GetNextSibling(child);}
         }catch(ElementNotAvailableException){}catch(InvalidOperationException){}}
         if(GetForegroundWindow()!=h)throw new DeskError(6,"화면을 읽는 중 창이 바뀜");Output(new {elements=rows,partial=q.Count>0,visited=count,focus=Focus()});}
+    static bool DisplayWindow(IntPtr h){
+        // IsWindowVisible also reports cloaked UWP and other desktop windows.
+        int cloak;
+        return IsWindowVisible(h) && (DwmGetWindowAttribute(h,14,out cloak,4)!=0 || cloak==0);
+    }
+    static bool AwaitForeground(IntPtr h){
+        var clock=Stopwatch.StartNew();
+        while(GetForegroundWindow()!=h){
+            CheckStop();
+            if(clock.ElapsedMilliseconds>=300)return false;
+            Thread.Sleep(15);
+        }
+        return true;
+    }
     public static void Activate(string name){string stem=Path.GetFileNameWithoutExtension(name);bool exact=Path.IsPathRooted(name)&&File.Exists(name);var hits=new List<IntPtr>();EnumWindows(delegate(IntPtr h,IntPtr p){if(IsWindowVisible(h)&&Title(h).Length>0){try{var proc=Process.GetProcessById((int)Pid(h));if(exact ? string.Equals(Path.GetFullPath(proc.MainModule.FileName),Path.GetFullPath(name),StringComparison.OrdinalIgnoreCase) : proc.ProcessName.Equals(stem,StringComparison.OrdinalIgnoreCase))hits.Add(h);}catch{}}return true;},IntPtr.Zero);if(hits.Count>1)throw new DeskError(1,"여러 창이 일치함: desk windows로 확인하고 desk open --hwnd 번호 사용");if(hits.Count==1){ActivateWindow(hits[0]);}else{Process.Start(new ProcessStartInfo(name){UseShellExecute=true});}}
-    public static void Windows(){var rows=new List<object>();EnumWindows(delegate(IntPtr h,IntPtr p){if(IsWindowVisible(h)&&Title(h).Length>0){string app="";try{app=Process.GetProcessById((int)Pid(h)).ProcessName;}catch{}rows.Add(new {hwnd=h.ToInt64(),pid=Pid(h),app=app,title=Title(h),box=Bounds(h)});}return true;},IntPtr.Zero);Output(rows);}
+    public static void Windows(){var rows=new List<object>();EnumWindows(delegate(IntPtr h,IntPtr p){if(DisplayWindow(h)&&Title(h).Length>0){string app="";try{app=Process.GetProcessById((int)Pid(h)).ProcessName;}catch{}rows.Add(new {hwnd=h.ToInt64(),pid=Pid(h),app=app,title=Title(h),box=Bounds(h)});}return true;},IntPtr.Zero);Output(rows);}
     public static void ActivateWindow(IntPtr target){
-        CheckStop();if(!IsWindowVisible(target))throw new DeskError(1,"보이는 창이 아님");
-        ShowWindow(target,9);if(GetForegroundWindow()==target)return;
-        if(SetForegroundWindow(target)&&GetForegroundWindow()==target)return;
+        CheckStop();if(!DisplayWindow(target))throw new DeskError(1,"표시되지 않는 창입니다. desk windows로 현재 창을 확인하세요.");
+        if(IsIconic(target))ShowWindow(target,9);
+        if(GetForegroundWindow()==target)return;
+        if(SetForegroundWindow(target)&&AwaitForeground(target))return;
         uint ignored;uint front=GetWindowThreadProcessId(GetForegroundWindow(),out ignored),own=GetCurrentThreadId();
         bool attached=front!=own&&AttachThreadInput(own,front,true);
         try{BringWindowToTop(target);SetForegroundWindow(target);}finally{if(attached)AttachThreadInput(own,front,false);}
-        if(GetForegroundWindow()!=target){
+        if(!AwaitForeground(target)){
             CheckStop();
             var down=Key(0x12,0,0);var up=Key(0x12,0,2);
             if(SendInput(1,new INPUT[]{down},Marshal.SizeOf(typeof(INPUT)))!=1)throw new DeskError(1,"Windows가 앱 전환 입력을 거부했습니다");
             try{SetForegroundWindow(target);}finally{Release(up);}
         }
-        if(GetForegroundWindow()!=target)throw new DeskError(1,"Windows가 창 활성화를 거부했습니다");
+        if(!AwaitForeground(target))throw new DeskError(1,"Windows가 창 활성화를 거부했습니다");
     }
     [STAThread] static int Main(string[] args){Console.OutputEncoding=new UTF8Encoding(false);try{SetProcessDpiAwarenessContext(new IntPtr(-4));State=Environment.GetEnvironmentVariable("DESK_STATE")??Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),".cache","desk");Directory.CreateDirectory(State);string cmd=args[0];if(cmd=="step")Step();else if(cmd=="window")Output(Window());else if(cmd=="focus")Console.WriteLine(Focus());else if(cmd=="focus-edit-box")Output(FocusEditBox());else if(cmd=="windows")Windows();else if(cmd=="size")Output(SystemInformation.VirtualScreen);else if(cmd=="uia")Uia();else if(cmd=="capture")Capture(args[1],args[2].Split(',').Select(int.Parse).ToArray());else if(cmd=="guard-point")GuardPoint(int.Parse(args[1]),int.Parse(args[2]));else if(cmd=="click-bind")Output(BindPoint(int.Parse(args[1]),int.Parse(args[2])));else if(cmd=="open")Activate(args[1]);else if(cmd=="activate"){ActivateWindow(new IntPtr(long.Parse(args[1]))); }else if(cmd=="action"){lockedPid=uint.Parse(args[4]);lockedBox=args[5].Split(',').Select(int.Parse).ToArray();Action(args[1],args.Skip(6).ToArray(),long.Parse(args[2]),long.Parse(args[3]));}else if(cmd=="panel"){Application.EnableVisualStyles();Application.Run(new Panel());}else throw new DeskError(2,"unknown native command");return 0;}catch(DeskError e){Console.Error.WriteLine(e.Message);return e.Code;}catch(Exception e){Console.Error.WriteLine("desk-native: "+e.Message);return 2;}}
     public class DeskError:Exception{public int Code;public DeskError(int code,string msg):base(msg){Code=code;}}
