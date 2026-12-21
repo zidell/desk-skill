@@ -32,6 +32,18 @@ def root_transform(rect, natives):
     return None if best is None else (best[1], best[2])
 
 
+def resolve_focus(focused, bindings):
+    # Qt Quick can mark both layout containers and their editor as focused.
+    # Only trust a unique, visible mapped editor. A conflicting button still vetoes typing.
+    if not focused:return None
+    controls=[item for item in focused if item["role"] not in ("filler","panel")]
+    if len(controls)==1 and controls[0]["editable"] and any(
+            b["focused"] and b["enabled"] and b["id"]==controls[0]["id"] for b in bindings):
+        return controls[0]
+    if len(controls)>1:return {"role":"ambiguous","editable":False}
+    return focused[0]
+
+
 def collect(window):
     import gi
     gi.require_version("Atspi", "2.0")
@@ -49,7 +61,7 @@ def collect(window):
     desktop = Atspi.get_desktop(0)
     desktop.clear_cache_single()
     result, warnings = [], []
-    focus = None
+    focused = []
     apps = [desktop.get_child_at_index(i) for i in range(desktop.get_child_count())]
     for app in apps:
         if app.get_process_id() != window["pid"]:
@@ -88,8 +100,9 @@ def collect(window):
                 states=node.get_state_set()
                 if states.contains(Atspi.StateType.DEFUNCT):continue
                 visible=states.contains(Atspi.StateType.SHOWING) and states.contains(Atspi.StateType.VISIBLE)
-                if visible and focus is None and states.contains(Atspi.StateType.FOCUSED):
-                    focus={"role":node.get_role_name().lower(),"editable":states.contains(Atspi.StateType.EDITABLE)}
+                if visible and states.contains(Atspi.StateType.FOCUSED):
+                    focused.append({"role":node.get_role_name().lower(),"editable":states.contains(Atspi.StateType.EDITABLE),
+                                    "id":str(window["pid"])+":"+node.path})
                 if visible:
                     role=node.get_role_name().lower(); mapped=roles.get(role)
                     if role=="text" and states.contains(Atspi.StateType.EDITABLE):mapped="AXTextField"
@@ -116,7 +129,7 @@ def collect(window):
             except Exception as error:
                 if not warnings:warnings.append("접근성 일부 읽기 실패: "+type(error).__name__)
         if pending:warnings.append("접근성 조회 한도에 도달해 일부 컨트롤이 빠졌습니다")
-    return {"bindings":result,"warnings":warnings,"focus":focus}
+    return {"bindings":result,"warnings":warnings,"focus":resolve_focus(focused,result)}
 
 
 def response(window):

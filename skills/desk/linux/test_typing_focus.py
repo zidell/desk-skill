@@ -14,6 +14,18 @@ class TypingFocusTests(unittest.TestCase):
                                ("entry", False), ("terminal", False), ("section", True)):
             self.assertEqual(CLICK.typing_focus(role, editable), "ok", role)
 
+    def test_qt_container_does_not_hide_unique_editor(self):
+        from accessibility import resolve_focus
+        layout={"role":"filler","editable":False}
+        field={"role":"text","editable":True,"id":"field"}
+        binding={"id":"field","enabled":True,"focused":True}
+        focused=[layout,dict(layout,role="panel"),field]
+        self.assertEqual(resolve_focus(focused,[binding]),field)
+        for controls in ([],[dict(binding,enabled=False)],[dict(binding,id="other")]):
+            self.assertEqual(resolve_focus(focused,controls),layout)
+        conflict=resolve_focus(focused+[dict(layout,role="button")],[binding])
+        self.assertEqual(CLICK.typing_focus(**conflict),"refuse")
+
     def test_known_non_inputs_are_refused(self):
         # Gmail 2026-12-16: focus on a button or the page body turned typed letters into shortcuts.
         for role, editable in (("AXButton", None), ("ControlType.Button", None), ("push button", False),

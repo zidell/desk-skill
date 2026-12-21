@@ -6,7 +6,12 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-sys.dont_write_bytecode = True
+# Cache imports outside the checkout. Disabling writes after redirecting
+# pycache forces every short-lived command to recompile its dependencies.
+if sys.platform.startswith("linux"):
+    sys.pycache_prefix = str(Path(os.environ.get("DESK_STATE", Path.home()/".cache"/"desk")).expanduser().resolve()/"pycache")
+else:
+    sys.dont_write_bytecode = True
 command = sys.argv[2] if sys.argv[1:2] == ["-q"] and len(sys.argv) > 2 else (sys.argv[1] if len(sys.argv) > 1 else "")
 if command == "review":
     import desk_review
@@ -54,7 +59,6 @@ if sys.platform.startswith("linux"):
     runtime = Path.home() / ".cache" / "desk" / "linux" / "bin" / "python"
     if runtime.exists() and Path(sys.prefix) != runtime.parent.parent:
         os.execv(str(runtime), [str(runtime), str(__file__), *sys.argv[1:]])
-    sys.pycache_prefix = str(state / "pycache")
     os.environ["PYTHONPYCACHEPREFIX"] = sys.pycache_prefix
     os.environ.pop("DESK_UPDATE_READY", None)
     sys.path.insert(0, str(ROOT / "linux"))

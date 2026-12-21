@@ -181,6 +181,8 @@ class Session:
             time.sleep(min(.005,max(0,until-time.monotonic())))
 
     def hide_stopped(self):
+        backend=getattr(self,"backend",None)
+        if getattr(backend,"stream",False) and backend.session:backend.close_stream()
         self.panel.hide()
         self.marks.target=None;self.marks.elements=[];self.marks.ripple=None;self.marks.hide()
 
@@ -248,14 +250,15 @@ class Session:
         if not self.layer and getattr(self.backend,"guard",None):
             self.backend.guard.PlacePanel(os.getpid(),x,y,STYLE["width"],STYLE["height"])
 
-    def begin(self, label):
+    def begin(self, label, stream=False):
         if self.active:raise DeskError(2,"이미 제어 세션이 실행 중입니다. 중지 상태는 새 요청에서 end 후 begin으로 시작하세요")
         (STATE/"stopped").unlink(missing_ok=True);CLICK.invalidate(STATE)
         self.expected=None;self.expected_focus=None;self.observation=None
         session=os.environ.get("XDG_SESSION_TYPE", "wayland" if os.environ.get("WAYLAND_DISPLAY") else "x11")
         if session=="wayland":
             from wayland import Wayland
-            self.backend=Wayland(STATE,self.pump)
+            self.backend=Wayland(STATE,self.pump,stream)
+        elif stream:raise DeskError(2,"--stream은 KDE Wayland에서만 지원합니다")
         elif session=="x11":
             from x11 import X11
             self.backend=X11(STATE,self.pump)
@@ -265,26 +268,33 @@ class Session:
         try:
             self.backend.start()
             self.place_panel();self.pump(.05)
+            if (STATE/"stopped").exists():raise DeskError(3,STOP)
             self.backend.arm(STYLE["userPointerThresholdPixels"])
             self.active=True;self.last_epoch=self.backend.snapshot()["epoch"];self.last_activity=0
             self.show_message("제어 시작 · "+label)
-            return "제어 시작: "+self.backend.name+" · 하단 중지 버튼 / 물리 ESC 한 번"
+            mode=" · PipeWire" if getattr(self.backend,"stream",False) else ""
+            return "제어 시작: "+self.backend.name+mode+" · 하단 중지 버튼 / 물리 ESC 한 번"
         except BaseException:
             self.active=False
             try:self.backend.close()
             finally:self.backend=None;self.panel.hide()
+            if (STATE/"stopped").exists():raise DeskError(3,STOP)
             raise
 
     def capture(self, region=None):
         from resources import prune_shots
         protected=[self.observation["image"]] if self.observation else []
         prune_shots(STATE/"shots",protected)
+        if getattr(self.backend,"stream",False):self.backend.discard_pending()
         self.marks.hidden_for_capture=True;self.marks.hide()
         keep_panel=self.popup_pending or bool(self.backend.snapshot().get("popups"))
         if not keep_panel:self.panel.hide()
         self.pump(.07)
         try:
             image,bounds=self.backend.capture()
+        except RuntimeError:
+            if (STATE/"stopped").exists():raise DeskError(3,STOP)
+            raise
         finally:
             if not keep_panel and self.active and not (STATE/"stopped").exists():self.panel.show();self.place_panel();self.pump(.01)
             self.marks.hidden_for_capture=False
@@ -365,10 +375,27 @@ class Session:
         languages=self.ocr_languages
         if not languages:raise DeskError(2,"사용할 수 있는 OCR 언어 모델이 없습니다")
         language="kor+eng" if "kor" in languages and "eng" in languages else "eng" if "eng" in languages else languages[0]
-        tsv=run(["tesseract",str(path),"stdout","-l",language,"--psm","11","-c","tessedit_create_tsv=1"],self.pump,timeout=20,on_started=on_started)
-        if not tsv.startswith("level\tpage_num\t"):raise DeskError(2,"OCR이 좌표 TSV를 반환하지 않았습니다")
         from PIL import Image
-        with Image.open(path) as image:sx,sy=bounds[2]/image.width,bounds[3]/image.height
+        import ocr_bands
+        options=["stdout","-l",language,"--psm","11","-c","tessedit_create_tsv=1"]
+        with Image.open(path) as image:
+            sx,sy=bounds[2]/image.width,bounds[3]/image.height
+            choice=os.environ.get("DESK_OCR_WORKERS","1")
+            if choice not in ("1","2","3","4"):raise DeskError(2,"DESK_OCR_WORKERS는 1~4 중 하나여야 합니다")
+            workers=min(os.cpu_count() or 1,int(choice))
+            bands=ocr_bands.spans(image,workers)
+            if len(bands)>1:
+                self.ocr_events[-1]["bands"]=len(bands)
+                def scan(data,offset):
+                    tsv=run(["tesseract","stdin",*options],timeout=20,input_data=data)
+                    return self.parse_lines(tsv,bounds,sx,sy,offset)
+                return ocr_bands.recognize(image,bands,scan,self.pump,on_started)
+        tsv=run(["tesseract",str(path),*options],self.pump,timeout=20,on_started=on_started)
+        return self.parse_lines(tsv,bounds,sx,sy,0)
+
+    @staticmethod
+    def parse_lines(tsv,bounds,sx,sy,offset):
+        if not tsv.startswith("level\tpage_num\t"):raise DeskError(2,"OCR이 좌표 TSV를 반환하지 않았습니다")
         lines={}
         for row in csv.DictReader(io.StringIO(tsv),delimiter="\t",quoting=csv.QUOTE_NONE):
             text=" ".join(row.get("text","").split())
@@ -380,7 +407,7 @@ class Session:
         for words in lines.values():
             x=min(w[0] for w in words);y=min(w[1] for w in words)
             right=max(w[0]+w[2] for w in words);bottom=max(w[1]+w[3] for w in words)
-            box=[bounds[0]+x*sx,bounds[1]+y*sy,(right-x)*sx,(bottom-y)*sy]
+            box=[bounds[0]+x*sx,bounds[1]+(y+offset)*sy,(right-x)*sx,(bottom-y)*sy]
             ocr.append(",".join(map(str,box))+"\t"+" ".join(w[4] for w in words))
         return ocr
 
@@ -410,8 +437,15 @@ class Session:
         else:
             path,bounds,window=frame
             self.current(window)
-        elements,bindings=self.recognize(path,bounds,window) if recognize else ([],[])
-        self.current(window)
+        for attempt in range(2):
+            elements,bindings=self.recognize(path,bounds,window) if recognize else ([],[])
+            fresh=self.current(window)
+            if frame is None or (window["title"]==fresh["title"] and window.get("popups")==fresh.get("popups")):
+                break
+            # A slow app finished navigation during OCR. Never publish the prior page.
+            if attempt:raise DeskError(6,"인식 중 화면이 계속 바뀌었습니다. desk see로 다시 확인하세요")
+            path,bounds,window=self.result_frame(fresh,lambda:self.current(fresh))
+            self.warnings=[]
         CLICK.observe(STATE,path,bounds,self.keywindow(window),elements,bindings,epoch=str(window["epoch"]))
         self.observation={"window":window,"image":str(path),"region":bounds,"elements":elements,"bindings":bindings}
         self.expected=window
@@ -586,11 +620,48 @@ class Session:
         if self.quiet:return "키 유지 검사 완료"
         return self.observe(frame=self.result_frame(current,checked_window))
 
+    def sequence(self,args):
+        """One client round trip. Do not replay coordinates after the first action."""
+        if len(args)!=1:raise DeskError(2,"sequence는 JSON 배열 하나가 필요합니다")
+        actions=json.loads(args[0])
+        if not isinstance(actions,list) or not 1<=len(actions)<=20:
+            raise DeskError(2,"sequence는 행동 1~20개의 JSON 배열입니다")
+        steps=[]
+        for item in actions:
+            if not isinstance(item,dict):raise DeskError(2,"묶음 명령 형식 오류")
+            kind=item.get("kind")
+            values=item.get("args",[])
+            if not isinstance(values,list):raise DeskError(2,"args 배열이 필요합니다")
+            if kind=="type":
+                value=item.get("text")
+                if not isinstance(value,str) or not value or value in ("--keys","--force") or values:
+                    raise DeskError(2,"입력할 text가 필요합니다")
+                values=[value]
+            elif kind=="key":
+                if len(values)!=1 or not isinstance(values[0],str) or not values[0]:
+                    raise DeskError(2,"키 조합 하나가 필요합니다")
+            elif kind=="click" and not steps:
+                if len(values)!=2 or not all(type(v) in (float,int) and math.isfinite(v) for v in values):
+                    raise DeskError(2,"클릭 좌표 두 개가 필요합니다")
+                values=list(map(str,values))
+            else:raise DeskError(2,"Linux 묶음은 key·type과 첫 단계 click만 지원합니다")
+            steps.append([kind,*values])
+        if self.expected is None:raise DeskError(6,"desk see로 대상 창을 먼저 확인하세요")
+        initial=self.current(self.expected)
+        quiet=self.quiet
+        for index,step in enumerate(steps):
+            self.current(initial)
+            intermediate=index<len(steps)-1
+            result=self.dispatch((["-q"] if intermediate or quiet else [])+step)
+        return result
+
     def dispatch(self,argv):
         self.quiet=bool(argv and argv[0]=="-q")
         if self.quiet:argv=argv[1:]
         command=argv[0] if argv else "help";args=argv[1:]
-        if command=="begin":return self.begin(" ".join(args))
+        if command=="begin":
+            stream=args[:1]==["--stream"]
+            return self.begin(" ".join(args[1:] if stream else args),stream)
         if command=="status":return ("stopped" if (STATE/"stopped").exists() else "not stopped")+"; panel: "+("on" if self.panel.isVisible() else "off")
         if command=="stop":self.stop();return "중지함"
         if command=="end":
@@ -598,6 +669,7 @@ class Session:
             self.active=False;self.panel.hide();self.marks.hide();CLICK.invalidate(STATE);self.show_message("제어 끝")
             self.QtCore.QTimer.singleShot(0,self.app.quit);return "제어 끝"
         self.check()
+        if command=="sequence":return self.sequence(args)
         if command=="say":self.show_message(" ".join(args));return "기록함"
         if command=="ask-ref":
             if len(args)!=2:raise DeskError(2,"desk ask-ref ID '답'")
@@ -828,9 +900,10 @@ class Session:
         self.listener.close();socket_path().unlink(missing_ok=True);self.panel.hide();self.marks.hide()
 
 
-HELP="""desk begin '요청' | say '설명' | status | stop | end | doctor | update
+HELP="""desk begin [--stream] '요청' | say '설명' | status | stop | end | doctor | update
 desk see | look | front | shot [--full|--region x,y,w,h] | read [--window]
 desk click|dclick|rclick X Y | click-el N [--force] | click-text '이름' [N] [--force]
+desk sequence '[{"kind":"key","args":["primary+f"]},{"kind":"type","text":"검색어"}]'
 desk key primary+l | type '텍스트' | move X Y | drag X Y X2 Y2
 desk scroll X Y up|down|left|right [N] | find '글자' | wait-for '글자' [초] [--gone]
 desk touch-scroll X Y up|down|left|right DELTA [MS] : KDE Wayland 트랙패드 스크롤
@@ -839,7 +912,7 @@ desk redact-init | redact-check 개인 마스킹 규칙 복사 / 검사
 desk tunnel SERVER /PROJECT : SSH 중계로 개발 서버에 접속 (옵션: desk tunnel --help)
 desk windows | open --id 창ID | open 앱.desktop|URL|파일 | handoff '안내' [초] | wait 초 | log [N]
 desk -q 명령 … : 중간 입력 뒤 결과 캡처 생략. 다음 좌표 클릭 전 새 see/shot 필요.
-Linux: KDE Wayland / X11 자동 선택. KDE 캡처는 Spectacle, 패널은 LayerShellQt.
+Linux: KDE Wayland / X11 자동 선택. KDE 기본 캡처는 Spectacle, --stream은 화면 공유 승인 후 PipeWire 사용.
 종료 코드: 1=없음·모호함·거부, 2=환경·인자 오류, 3=사용자 중지, 5=클릭 뒤 변화 없음, 6=오래된 화면·대상 변경.
 """
 

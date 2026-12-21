@@ -7,7 +7,6 @@ import json
 import os
 from pathlib import Path
 import subprocess
-import threading
 import time
 import uuid
 
@@ -15,7 +14,7 @@ import uuid
 class Wayland:
     name = "wayland-kde"
 
-    def __init__(self, state, pump):
+    def __init__(self, state, pump, stream=False):
         import dbus
         from dbus.mainloop.glib import DBusGMainLoop
         DBusGMainLoop(set_as_default=True)
@@ -29,8 +28,8 @@ class Wayland:
         self.state, self.pump = Path(state), pump
         self.session = None
         self.pipeline = None
-        self.frame = None
-        self.frame_lock = threading.Lock()
+        self.stream = stream or os.environ.get("DESK_CAPTURE","native")=="portal"
+        self.sink = None
         self.script_name = "desk-guard-" + str(os.getpid())
         self.guard = None
 
@@ -105,7 +104,7 @@ class Wayland:
         try:
             deadline = time.monotonic() + 600
             while not response:
-                if time.monotonic() > deadline:
+                if time.monotonic() > deadline or (self.state/"stopped").exists():
                     try:
                         dbus.Interface(self.bus.get_object("org.freedesktop.portal.Desktop", path), "org.freedesktop.portal.Request").Close()
                     except dbus.DBusException:
@@ -121,7 +120,7 @@ class Wayland:
 
     def start(self):
         self.prepare_guard()
-        if os.environ.get("DESK_CAPTURE","native")=="native":
+        if not self.stream:
             from PyQt6.QtGui import QGuiApplication
             screens=QGuiApplication.screens()
             wanted=os.environ.get("DESK_SCREEN")
@@ -159,34 +158,42 @@ class Wayland:
         from gi.repository import Gst, GstVideo
         Gst.init(None)
         self.Gst, self.GstVideo = Gst, GstVideo
-        self.pipeline = Gst.parse_launch(f"pipewiresrc fd={self.pipe_fd} path={int(node)} do-timestamp=true ! videoconvert ! video/x-raw,format=RGB ! appsink name=frames emit-signals=true max-buffers=1 drop=true sync=false")
-        sink = self.pipeline.get_by_name("frames")
-        sink.connect("new-sample", self.new_sample)
-        self.pipeline.set_state(Gst.State.PLAYING)
-        deadline = time.monotonic() + 12
-        while self.frame is None:
-            self.pump(.03)
-            message = self.pipeline.get_bus().pop_filtered(Gst.MessageType.ERROR)
-            if message:
-                raise RuntimeError("PipeWire: " + str(message.parse_error()))
-            if time.monotonic() > deadline:
-                raise RuntimeError("PipeWire 화면 프레임을 받지 못했습니다")
+        self.start_pipeline(f"pipewiresrc fd={self.pipe_fd} path={int(node)} do-timestamp=true")
 
-    def new_sample(self, sink):
+    def start_pipeline(self, source):
+        # Keep only the latest buffer in GStreamer. Decode into Python only on demand.
+        self.pipeline = self.Gst.parse_launch(source + " ! videoconvert ! video/x-raw,format=RGB ! appsink name=frames max-buffers=1 drop=true sync=false enable-last-sample=false")
+        self.sink = self.pipeline.get_by_name("frames")
+        self.pipeline.set_state(self.Gst.State.PLAYING)
+        self.read_frame(12)
+
+    def discard_pending(self):
+        # Drop the image from before the overlay was hidden. A paused or closed
+        # stream must never supply old pixels for a new click.
+        if self.sink is not None:self.sink.emit("try-pull-sample",0)
+
+    def read_frame(self, timeout):
         from PIL import Image
-        sample = sink.emit("pull-sample")
-        info = self.GstVideo.VideoInfo.new_from_caps(sample.get_caps())
-        buffer = sample.get_buffer()
-        ok, mapped = buffer.map(self.Gst.MapFlags.READ)
-        if not ok:
-            return self.Gst.FlowReturn.ERROR
+        deadline=time.monotonic()+timeout
+        while self.sink is not None and not (self.state/"stopped").exists():
+            message=self.pipeline.get_bus().pop_filtered(self.Gst.MessageType.ERROR | self.Gst.MessageType.EOS)
+            if message or self.sink.get_property("eos"):
+                raise RuntimeError("화면 스트림이 종료되었습니다")
+            sample=self.sink.emit("try-pull-sample",0)
+            if sample is not None:break
+            if time.monotonic()>=deadline:
+                raise RuntimeError("PipeWire 새 화면을 받지 못했습니다")
+            self.pump(.01)
+        else:
+            raise RuntimeError("화면 스트림이 중지되었습니다")
+        info=self.GstVideo.VideoInfo.new_from_caps(sample.get_caps())
+        buffer=sample.get_buffer()
+        ok,mapped=buffer.map(self.Gst.MapFlags.READ)
+        if not ok:raise RuntimeError("PipeWire 화면을 읽지 못했습니다")
         try:
-            image = Image.frombytes("RGB", (info.width, info.height), bytes(mapped.data), "raw", "RGB", info.stride[0])
-            with self.frame_lock:
-                self.frame = image
+            return Image.frombytes("RGB",(info.width,info.height),bytes(mapped.data),"raw","RGB",info.stride[0])
         finally:
             buffer.unmap(mapped)
-        return self.Gst.FlowReturn.OK
 
     def arm(self, threshold):
         if not self.guard.Arm(str(self.state), float(threshold)):
@@ -206,7 +213,7 @@ class Wayland:
         return bool(self.guard.Activate(ident))
 
     def capture(self):
-        if os.environ.get("DESK_CAPTURE","native")=="native":
+        if not self.stream:
             from PIL import Image
             from PyQt6.QtGui import QGuiApplication
             from PyQt6.QtCore import QPoint
@@ -234,11 +241,7 @@ class Wayland:
                 with Image.open(path) as im:return im.convert("RGB"),list(self.region)
             finally:
                 if process.poll() is None:process.kill();process.wait()
-        self.pump(.04)
-        with self.frame_lock:
-            if self.frame is None:
-                raise RuntimeError("화면 스트림이 닫혔습니다")
-            return self.frame.copy(), list(self.region)
+        return self.read_frame(1),list(self.region)
 
     @staticmethod
     def context(window):
@@ -270,17 +273,23 @@ class Wayland:
     def touch_scroll(self, axis, delta, finish, window):
         return bool(self.guard.TouchScroll(int(axis), float(delta), bool(finish), *self.context(window)))
 
-    def close(self):
-        if self.guard:
-            self.guard.Disarm()
+    def close_stream(self):
+        self.sink=None
         if self.pipeline:
             self.pipeline.set_state(self.Gst.State.NULL)
+            self.pipeline=None
         if hasattr(self, "pipe_fd"):
             os.close(self.pipe_fd)
+            del self.pipe_fd
         if self.session:
             try:
                 self.dbus.Interface(self.bus.get_object("org.freedesktop.portal.Desktop", self.session), "org.freedesktop.portal.Session").Close()
             except self.dbus.DBusException:
                 pass
+            self.session=None
+
+    def close(self):
+        if self.guard:self.guard.Disarm()
+        self.close_stream()
         if hasattr(self, "scripting"):
             self.scripting.unloadScript(self.script_name)

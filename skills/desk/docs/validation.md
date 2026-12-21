@@ -7,6 +7,7 @@ OS별로 실제로 확인한 환경과 결과, 아직 확인하지 않은 조건
 
 | 변경 | macOS | Windows | Linux |
 |---|---|---|---|
+| Linux 명령 묶음·병렬 OCR·포커스·스트림 | 코드만 — 기존 경로 | 코드만 — 기존 경로 | 직접 실행 — KDE Wayland의 Chrome에서 example.org·IANA·한국어 Python 자습서와 한영 검색, 설정 앱에서 Keyboard·Accessibility·Wallpaper 검색 확인. 포털 승인 시간 초과로 실제 PipeWire 화면은 미검증. GStreamer 테스트 영상과 정지·시간 초과 검증. X11은 코드만. [측정 조건](linux.md#실제-웹-작업-비교) |
 | Linux 입력 결과 영역·클릭 캡처 축소 | 코드만 — 공통 도착 검사 분리 | 코드만 — 공통 도착 검사 분리 | 직접 실행 — KDE Wayland 시스템 설정에서 Quick Settings → Keyboard 6.18초·5.94초, 반환 번호로 Back 클릭. 팝업·화면 경계·이동 중 대상 교체와 사용자 개입은 모의 검증. X11은 코드만 |
 | Linux 세션 OCR 재사용·접근성 병렬 조회 | 코드만 — 기존 병렬 경로 유지 | 코드만 — 기존 병렬 경로 유지 | 직접 실행 — 합성 화면에서 실제 Tesseract로 6회 전후 비교, 좌표·픽셀 변경과 실패·빈 결과, 가림 규칙 재적용 검증. KDE Wayland 실제 설정 창에서 캐시 적중·재인식 확인 |
 | 개인 마스킹 설정과 24시간 작업 기록 | 문법 검사만 — Linux에서 Bash OCR 오류 차단 모의 실행 | 문법 검사만 — Windows OCR·SSH 경로 코드 확인 | 직접 실행 — 합성 텍스트·분리 OCR·그림, 설정 복사·삭제·오류, 로그 보관 경계와 설치 실행기 조회. 실제 GUI 미검증 |

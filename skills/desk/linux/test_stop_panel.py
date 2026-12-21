@@ -1,5 +1,6 @@
 """Stop-panel regression checks without starting a desktop control session."""
 import ast
+from desk_linux import DeskError,STOP
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -16,7 +17,7 @@ class StopPanelTests(unittest.TestCase):
         subset=ast.Module(body=[ast.ClassDef(name="Session",bases=[],keywords=[],body=methods,decorator_list=[])],type_ignores=[])
         self.temp=TemporaryDirectory();self.addCleanup(self.temp.cleanup)
         self.state=Path(self.temp.name)
-        namespace={"STATE":self.state,"CLICK":Mock(),"time":Mock()}
+        namespace={"DeskError":DeskError,"STOP":STOP,"STATE":self.state,"CLICK":Mock(),"time":Mock()}
         exec(compile(ast.fix_missing_locations(subset),str(source),"exec"),namespace)
         self.session=namespace["Session"]()
         s=self.session;s.observation=None
@@ -35,6 +36,7 @@ class StopPanelTests(unittest.TestCase):
         self.session.tick()
         self.session.panel.hide.assert_called_once()
         self.session.backend.heartbeat.assert_not_called()
+        self.session.backend.close_stream.assert_called_once()
         self.assertTrue((self.state/"stopped").exists())
 
     def test_capture_finally_cannot_reshow_stopped_panel(self):
@@ -42,7 +44,8 @@ class StopPanelTests(unittest.TestCase):
             (self.state/"stopped").write_text("physical ESC")
             raise RuntimeError("capture interrupted")
         self.session.backend.capture.side_effect=stop_during_capture
-        with self.assertRaisesRegex(RuntimeError,"interrupted"):self.session.capture()
+        with self.assertRaises(DeskError) as error:self.session.capture()
+        self.assertEqual(error.exception.code,3)
         self.session.panel.show.assert_not_called()
         self.assertTrue((self.state/"stopped").exists())
 

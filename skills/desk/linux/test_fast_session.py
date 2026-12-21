@@ -1,0 +1,147 @@
+"""Headless stream, OCR and command tests. No desktop capture or user input."""
+import json
+from pathlib import Path
+import tempfile
+import threading
+import time
+import unittest
+from unittest.mock import Mock,call,patch
+
+from PIL import Image
+import desk_linux as desk
+import ocr_bands
+from wayland import Wayland
+
+
+class StreamTests(unittest.TestCase):
+    def setUp(self):
+        try:
+            import gi
+            gi.require_version("Gst","1.0")
+            gi.require_version("GstVideo","1.0")
+            from gi.repository import Gst,GstVideo
+        except (ImportError,ValueError):
+            self.skipTest("GStreamer bindings unavailable")
+        Gst.init(None)
+        if not all(Gst.ElementFactory.find(n) for n in ("videotestsrc","videoconvert","appsink")):
+            self.skipTest("GStreamer test pipeline unavailable")
+        folder=tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        w=self.backend=object.__new__(Wayland)
+        w.stream=True
+        w.state=Path(folder.name)
+        w.sink=w.session=w.pipeline=None
+        w.Gst,w.GstVideo=Gst,GstVideo
+        w.pump=time.sleep
+        w.region=[0,0,320,180]
+        self.addCleanup(w.close_stream)
+
+    def test_latest_frame_and_shutdown(self):
+        w=self.backend
+        w.start_pipeline("videotestsrc is-live=true pattern=snow ! video/x-raw,width=320,height=180,framerate=25/1")
+        w.discard_pending()
+        first,bounds=w.capture()
+        self.assertEqual(bounds,w.region)
+        self.assertEqual(first.size,(320,180))
+        self.assertNotEqual(first.tobytes(),w.capture()[0].tobytes())
+        (w.state/"stopped").touch()
+        with self.assertRaises(RuntimeError):w.capture()
+        w.close_stream()
+        self.assertIsNone(w.sink)
+        self.assertIsNone(w.pipeline)
+
+    def test_frozen_stream_cannot_return_a_previous_frame(self):
+        w=self.backend
+        w.sink=Mock()
+        w.sink.get_property.return_value=False
+        w.sink.emit.return_value=None
+        w.pipeline=Mock()
+        w.pipeline.get_bus.return_value.pop_filtered.return_value=None
+        with self.assertRaisesRegex(RuntimeError,"새 화면"):w.read_frame(.02)
+
+
+class BandsTests(unittest.TestCase):
+    def test_no_gaps_and_partial_changes(self):
+        im=Image.new("RGB",(100,800),"white")
+        self.assertEqual(len(ocr_bands.spans(im,4)),4)
+        self.assertEqual(ocr_bands.spans(im,1),[(0,800)])
+        for y in range(0,800,2):im.putpixel((42,y),(254,255,255))
+        self.assertEqual(ocr_bands.spans(im,4),[(0,800)])
+
+    def test_parallel_order_and_failure(self):
+        barrier=threading.Barrier(3,timeout=3)
+        im=Image.new("RGB",(100,400),"white")
+        bands=ocr_bands.spans(im,2)
+        def scan(data,y):
+            barrier.wait()
+            return [y]
+        self.assertEqual(ocr_bands.recognize(im,bands,scan,time.sleep,barrier.wait),[0,200])
+        def fail(data,y):
+            if y:raise RuntimeError("OCR")
+            return ["partial"]
+        with self.assertRaises(RuntimeError):ocr_bands.recognize(im,bands,fail,time.sleep,None)
+
+    def test_combined_masking_and_cache(self):
+        session=object.__new__(desk.Session)
+        session.ocr_languages=["kor","eng"]
+        session.pump=time.sleep
+        session.ocr_events=[]
+        session.occluded_panel_box=None
+        session.accessibility=Mock(return_value=[])
+        header="level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext\n"
+        def fake(argv,**options):
+            self.assertEqual(argv[1],"stdin")
+            self.assertTrue(options["input_data"].startswith(b"\x89PNG"))
+            return header+"5\t1\t1\t1\t1\t1\t20\t40\t80\t20\t96\tSample\n"
+        with tempfile.TemporaryDirectory() as temp:
+            folder=Path(temp)
+            policy=folder/"rules.json"
+            policy.write_text('{"rules":[{"literal":"Sample"}]}')
+            path=folder/"test.png"
+            Image.new("RGB",(400,400),"white").save(path)
+            with patch.object(desk,"STATE",folder),patch.object(desk.FUSION,"USER_RULES",policy),patch.object(desk.FUSION,"_RULES",None),patch.dict("os.environ",DESK_OCR_WORKERS="2"),patch("os.cpu_count",return_value=2),patch.object(desk,"run",side_effect=fake) as run:
+                for _ in range(2):
+                    elements,_=session.recognize(path,[0,0,400,400],{})
+                    self.assertEqual([e["name"] for e in elements],["******","******"])
+                self.assertEqual(run.call_count,2)
+                self.assertEqual(session.ocr_events[0]["bands"],2)
+                self.assertEqual(session.ocr_events[1]["use"],"cache")
+                desk.FUSION.redact_image(path,desk.FUSION.ocr_rows(folder/"ocr.tsv"),0,0,400)
+                with Image.open(path) as image:
+                    for y in (45,245):self.assertEqual(image.getpixel((30,y)),(48,48,48))
+
+    def test_screen_offsets_and_invalid_tsv(self):
+        header="level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext\n"
+        row="5\t1\t1\t1\t1\t1\t20\t40\t80\t20\t96\tSample\n"
+        self.assertEqual(desk.Session.parse_lines(header+row,[10,20,500,300],.5,.5,200),["20.0,140.0,40.0,10.0\tSample"])
+        with self.assertRaises(desk.DeskError):desk.Session.parse_lines("",[0,0,1,1],1,1,0)
+
+
+class SequenceTests(unittest.TestCase):
+    def setUp(self):
+        self.s=object.__new__(desk.Session)
+        self.s.expected={"epoch":"1"}
+        self.s.current=Mock(return_value=self.s.expected)
+        self.s.quiet=False
+        self.s.dispatch=Mock(return_value="result")
+        self.actions=[{"kind":"key","args":["primary+f"]},{"kind":"type","text":"sample"}]
+
+    def test_only_last_action_requests_observation(self):
+        self.assertEqual(self.s.sequence([json.dumps(self.actions)]),"result")
+        self.assertEqual(self.s.dispatch.call_args_list,[call(["-q","key","primary+f"]),call(["type","sample"])])
+
+    def test_validate_before_any_input(self):
+        for extra in ({"kind":"begin"},{"kind":"click","args":[2,3]},{"kind":"type","text":"--force"}):
+            with self.assertRaises(desk.DeskError):self.s.sequence([json.dumps(self.actions+[extra])])
+        self.s.dispatch.assert_not_called()
+
+    def test_stop_or_change_does_not_continue(self):
+        for code in (3,6):
+            self.s.dispatch.reset_mock()
+            self.s.current.side_effect=[self.s.expected,self.s.expected,desk.DeskError(code,"stop")]
+            with self.assertRaises(desk.DeskError) as err:self.s.sequence([json.dumps(self.actions)])
+            self.assertEqual(err.exception.code,code)
+            self.s.dispatch.assert_called_once()
+
+
+if __name__=="__main__":unittest.main()

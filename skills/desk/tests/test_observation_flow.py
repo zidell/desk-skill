@@ -133,6 +133,22 @@ class LinuxFlow(unittest.TestCase):
         self.assertIs(self.fusion.draw_marks.call_args.kwargs["rows"], self.fusion.ocr_rows.return_value)
         self.session.marks.scan.assert_called_once()
 
+    def test_navigation_during_ocr_replaces_unpublished_result(self):
+        updated=dict(self.window,title="New page")
+        self.session.current.side_effect=[self.window]*3+[updated]*3
+        self.session.recognize.side_effect=[([],[]),(self.elements,[])]
+        output=self.session.after(self.window)
+        self.assertIn("New page",output)
+        self.assertIn("OK",output)
+        self.assertEqual(self.session.capture.call_count,2)
+        self.click.observe.assert_called_once()
+
+    def test_continuous_navigation_publishes_no_stale_page(self):
+        updated=dict(self.window,title="New page")
+        self.session.current.side_effect=[self.window]*3+[updated]*2+[self.window]
+        with self.assertRaises(self.scope["DeskError"]):self.session.after(self.window)
+        self.click.observe.assert_not_called()
+
     def test_quiet_action_has_no_capture_or_recognition(self):
         self.session.quiet = True
         self.assertEqual(self.session.after(self.window), '입력 완료')

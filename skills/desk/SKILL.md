@@ -108,6 +108,7 @@ OS를 자동 선택하는 하나의 스킬이다. 에이전트가 판단하고, 
    실패·사용자 개입·예상하지 못한 화면 변화가 생기면 남은 행동을 중단하고 현재 화면을 다시 보고 계획을 바꾼다.
    Bash·PowerShell 7은 `&&`, Windows PowerShell 5.1은 호출 뒤 `if ($LASTEXITCODE) { exit $LASTEXITCODE }`를 쓴다.
    현재 화면만으로 이어갈 수 있다고 판단한 묶음은 중간 명령 앞에 `-q`를 붙이고 마지막 명령에서 결과를 요청한다. 중간에 인식이 필요해지면 그 지점에서 묶음을 끝내고 새로 판단한다.
+   Linux에서 다음 키 입력과 텍스트가 확정되어 있으면 `desk sequence` 한 번으로 실행한다. 첫 단계에만 좌표 클릭을 넣을 수 있다. 창이나 포커스가 바뀔 가능성이 있으면 단계를 분리한다.
    예: `desk -q click-el 번호 && desk -q type '텍스트' && desk key return`.
    이미 본 화면에서 판단한 입력 순서에만 적용하고, 중간에 새 좌표·요소를 알아야 하면 그 지점에서 묶음을 끝낸다.
    `-q`는 중간 조작 뒤 결과 인식·보고를 생략한다. 입력 안전 검증용 캡처는 유지한다. 실패한 뒤 다음 입력을 이어가지 않는다.
@@ -169,6 +170,7 @@ OS를 자동 선택하는 하나의 스킬이다. 에이전트가 판단하고, 
 
 `see`는 동일 캡처를 OCR·아이콘 검출에 주고 보이는 접근성 컨트롤과 공통 fusion으로 합친다.
 Windows는 Windows OCR·UIA·NVIDIA CUDA/CPU, Mac은 Vision·Accessibility·MPS/CPU를 쓴다.
+KDE Wayland에서 실시간 화면 공유를 요청받으면 `desk begin --stream '작업명'`을 쓴다. 사용자가 직접 공유할 모니터를 선택한다. [Linux 문서](docs/linux.md)의 병렬 OCR은 인식 결과가 달라질 수 있어 공개 화면 실험에만 사용한다.
 Linux 기본 경로는 Tesseract 한국어·영어 OCR과 보이는 활성 창의 AT-SPI 컨트롤이다. 로컬 검출기·비전 모델의 지원 상태는 Linux 문서를 따른다.
 
 **비밀값 가리기(사용자 확정, 2026-10-28):** 화면 인식은 로컬에서 끝나지만, 출력 글자와 에이전트가 여는 그림은
@@ -217,7 +219,7 @@ Mac MLX와 Windows PyTorch 모델의 품질·언어 범위는 별개다.
 - 호버 등 이동 자체가 목적일 때만: `move X Y` (클릭의 사전 단계로 사용하지 않음)
 - 입력: `key primary+l`, `type '텍스트'`, `type --keys 'ASCII'`. `type`은 접근성으로 본 키보드 포커스가 입력칸이 아니면(버튼·링크·웹 페이지 본문 등) 키를 보내지 않고 종료 코드 1로 거부한다. 접근성이 입력칸을 알리지 않는 앱만 그림으로 커서를 확인한 뒤 `type --force`를 쓴다. macOS의 단일 키 길게 누르기: `key f 1000`(15~2000ms). 중지·사용자 개입·앱 변경 때도 keyup을 보내고 취소한다.
 - macOS의 승인된 테스트 계정 자동 입력: `type --private-ascii-stdin`에 파일에서 읽은 값을 파이프로 전달한다. 값은 명령 인수·기록·패널·클립보드에 넣지 않는다. 영문 키보드의 ASCII 입력칸 전용이며 개인 인증 handoff를 대체하지 않는다. 상세는 [macOS 문서](docs/macos.md).
-- Windows 행동 묶음: `sequence '[{"kind":"click","args":[100,200]},{"kind":"type","text":"검색어"},{"kind":"key","args":["return"]}]'`
+- Windows·Linux 행동 묶음: `sequence '[{"kind":"click","args":[100,200]},{"kind":"type","text":"검색어"},{"kind":"key","args":["return"]}]'`
 - 앱: `open 앱이름|URL|파일`; Windows 추가: `windows`, `open --hwnd 번호`
 - 세션: `begin '요청'`, `say '설명'`, `handoff '안내' [초]`, `stop`, `status`, `end`, `doctor`
 
