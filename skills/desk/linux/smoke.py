@@ -101,6 +101,44 @@ class Evidence(unittest.TestCase):
         token=E.prepare(self.state,[200,100],self.window)
         Image.new("RGB",(400,200),"red").save(self.image)
         with self.assertRaises(E.StaleClick):E.verify_initial(token,self.image,[0,0,400,200],None)
+    def test_result_frame_tracks_popup_and_clips_to_monitor(self):
+        from unittest.mock import Mock
+        import desk_linux as desk
+        session=object.__new__(desk.Session)
+        session.backend=Mock(region=[0,0,400,200])
+        window={"box":[-20,20,200,100],"title":"Before"}
+        menu={**window,"popups":[{"box":[150,100,120,150]}]}
+        fresh={**menu,"title":"After"}
+        session.capture=Mock(side_effect=lambda box:(self.image,box))
+        frame=session.result_frame(window,Mock(side_effect=[menu,fresh]))
+        self.assertEqual(frame,(self.image,[0,20,270,180],fresh))
+        self.assertEqual(session.capture.call_count,2)
+        self.assertEqual(session.capture.call_args_list[0].args[0],[0,20,180,100])
+        with self.assertRaises(desk.DeskError) as error:
+            session.result_frame(window,Mock(side_effect=[menu,window]))
+        self.assertEqual(error.exception.code,6)
+
+    def test_click_skips_arrival_capture_but_rechecks_binding_and_epoch(self):
+        from unittest.mock import Mock,patch
+        import desk_linux as desk
+        session=object.__new__(desk.Session)
+        window=dict(id=self.window[0],pid=self.window[1],box=self.window[2],epoch="0")
+        session.observation=dict(window=window,region=self.window[2])
+        session.current=Mock(return_value=window)
+        session.marks=Mock();session.backend=Mock()
+        session.capture=Mock(return_value=(self.image,self.window[2]))
+        session.idle=session.pump=session.place_marks=Mock()
+        session.move=Mock()
+        session.accessibility=Mock(side_effect=[[self.binding],[dict(self.binding,id="changed")]])
+        with patch.object(desk,"STATE",self.state):
+            with self.assertRaises(desk.CLICK.StaleClick):session.click(50,50)
+            session.capture.assert_called_once_with(self.window[2])
+            session.move.assert_called_once()
+            session.accessibility=Mock(return_value=[self.binding])
+            session.move.side_effect=lambda *_:(self.state/"user-input").write_text("1")
+            with self.assertRaises(desk.CLICK.StaleClick):session.click(50,50)
+            session.backend.button.assert_not_called()
+
     def test_fractional_dpi_crop_matches_full_capture(self):
         from PIL import Image
         from unittest.mock import Mock,patch

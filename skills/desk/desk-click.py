@@ -204,11 +204,15 @@ def verify_initial(token, image, region, binding):
     raise StaleClick("읽은 뒤 클릭 대상 화면이 바뀌었습니다(로딩·리플로우 가능). 클릭하지 않고 멈춥니다.")
 
 
-def finalize(state, token, image, region, binding, current_binding, settled=False):
+def verify_arrival(state, token, binding, current_binding):
     if token["inputEpoch"] != input_epoch(state):
         raise StaleClick("클릭 준비 중 사용자가 개입해 클릭하지 않습니다.")
     if not same_binding(binding,current_binding):
         raise StaleClick("클릭 예고 중 대상의 정체·위치가 바뀌었습니다. 다시 읽어야 합니다.")
+
+
+def finalize(state, token, image, region, binding, current_binding, settled=False):
+    verify_arrival(state, token, binding, current_binding)
     # settled: pixels were verified before movement and the arrival image carries hover
     # feedback, so comparing it with the pre-hover observation would be wrong.
     if binding is None and not settled and not same_pixels(token["pixels"],image,region,token["box"]):

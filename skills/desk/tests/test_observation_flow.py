@@ -99,8 +99,9 @@ class LinuxFlow(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         tree = ast.parse((ROOT / 'linux/desk_linux.py').read_text())
         session = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == 'Session')
-        session.body = [n for n in session.body if isinstance(n, ast.FunctionDef) and n.name in ('observe', 'after', 'keywindow')]
+        session.body = [n for n in session.body if isinstance(n, ast.FunctionDef) and n.name in ('observe', 'after', 'keywindow', 'result_frame', 'front_region')]
         self.click, self.fusion = Mock(), Mock()
+        self.click.intersect.side_effect = lambda a,b: a
         self.scope = {'STATE': Path(self.temp.name), 'CLICK': self.click, 'FUSION': self.fusion,
                       'STYLE': {'scanControl': '#0000ff', 'scanText': '#ffff00', 'scanDetection': '#ff00ff'},
                       'DeskError': type('DeskError', (Exception,), {})}
@@ -121,7 +122,7 @@ class LinuxFlow(unittest.TestCase):
 
     def test_final_capture_is_recognized_once_and_reusable(self):
         output = self.session.after(self.window)
-        self.session.capture.assert_called_once_with()
+        self.session.capture.assert_called_once_with(self.window["box"])
         self.session.recognize.assert_called_once()
         self.session.accessibility.assert_not_called()
         self.session.idle.assert_not_called()

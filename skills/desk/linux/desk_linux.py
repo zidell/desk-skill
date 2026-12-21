@@ -384,18 +384,28 @@ class Session:
             ocr.append(",".join(map(str,box))+"\t"+" ".join(w[4] for w in words))
         return ocr
 
+    def front_region(self,window):
+        boxes=[window["box"]]+[p["box"] for p in window.get("popups",[])]
+        x=min(b[0] for b in boxes);y=min(b[1] for b in boxes)
+        front=[x,y,max(b[0]+b[2] for b in boxes)-x,max(b[1]+b[3] for b in boxes)-y]
+        return CLICK.intersect(front,self.backend.region)
+
+    def result_frame(self,window,check):
+        # A new menu may extend outside the crop. A title update alone doesn't
+        # change the geometry; use the title from the post-capture snapshot.
+        for _ in range(2):
+            path,bounds=self.capture(self.front_region(window))
+            fresh=check()
+            if fresh.get("popups")==window.get("popups"):
+                return path,bounds,fresh
+            window=fresh
+        raise DeskError(6,"결과 화면이 전환 중입니다. desk see로 다시 확인하세요")
+
     def observe(self, recognize=True, full=False, region=None, frame=None):
         self.warnings=[]
         if frame is None:
             self.idle();window=self.current()
-            front=window["box"]
-            if window.get("popups"):
-                boxes=[front]+[p["box"] for p in window["popups"]]
-                x=min(b[0] for b in boxes);y=min(b[1] for b in boxes)
-                front=[x,y,max(b[0]+b[2] for b in boxes)-x,max(b[1]+b[3] for b in boxes)-y]
-            selected=region or (None if full else front)
-            # A window may extend beyond the selected monitor. Capture its visible part only.
-            if selected and hasattr(self.backend,"region"):selected=CLICK.intersect(selected,self.backend.region)
+            selected=CLICK.intersect(region,self.backend.region) if region else (None if full else self.front_region(window))
             path,bounds=self.capture(selected)
         else:
             path,bounds,window=frame
@@ -448,15 +458,20 @@ class Session:
             self.require(self.backend.motion(start[0]+(x-start[0])*i/steps,start[1]+(y-start[1])*i/steps,window))
             self.pump(max(0,began+duration*i/steps-time.monotonic()))
 
-    def arrive(self,x,y,window,token,binding):
-        """Glide onto the target and press without comparing pixels after movement starts.
-
-        Hover feedback anywhere on the path (row tint, underline, tooltip) repaints the
-        screen, so pixels are only checked before movement (verify_initial); afterwards
-        only the accessible identity is compared."""
+    def approach(self,x,y,window,requested=None):
+        token=CLICK.prepare(STATE,[x,y],self.keywindow(window),requested)
+        path,bounds=self.capture(self.observation["region"])
+        binding=self.binding_at(self.accessibility(window),x,y)
+        CLICK.verify_initial(token,path,bounds,binding)
+        if not window.get("popups"):
+            self.marks.mark_target(token["box"],self.backend.region);self.place_marks()
         self.move(x,y,window)
-        path,bounds=self.capture()
-        return path,bounds,self.binding_at(self.accessibility(window),x,y),True
+        # Hover paint is not click evidence. Recheck identity and input immediately.
+        current=self.binding_at(self.accessibility(window),x,y)
+        CLICK.verify_arrival(STATE,token,binding,current)
+        self.marks.target=None;self.marks.hide();self.pump(.005)
+        self.current(window)
+        return path,bounds,current
 
     @staticmethod
     def binding_at(bindings,x,y):
@@ -466,16 +481,7 @@ class Session:
         self.idle()
         if not self.observation:raise DeskError(6,"desk see/shot으로 화면을 먼저 확인하세요")
         window=self.current(self.observation["window"])
-        token=CLICK.prepare(STATE,[x,y],self.keywindow(window),requested)
-        path,bounds=self.capture()
-        binding=self.binding_at(self.accessibility(window),x,y)
-        CLICK.verify_initial(token,path,bounds,binding)
-        if not window.get("popups"):
-            self.marks.mark_target(token["box"],self.backend.region);self.place_marks()
-        path,bounds,current,settled=self.arrive(x,y,window,token,binding)
-        CLICK.finalize(STATE,token,path,bounds,binding,current,settled)
-        self.marks.target=None;self.marks.hide();self.pump(.005)
-        self.current(window)
+        path,bounds,current=self.approach(x,y,window,requested)
         button=273 if mode=="right" else 272
         try:
             self.require(self.backend.button(button,True,window))
@@ -487,11 +493,14 @@ class Session:
             try:self.require(self.backend.button(button,True,window))
             finally:self.backend.button(button,False,window)
         self.popup_pending=mode=="right"
-        try:result=self.after(window)
+        try:
+            # Let the page transition paint before sampling the final result.
+            if not self.quiet:self.pump(.5)
+            result=self.after(window)
         finally:self.popup_pending=False
         if mode!="right" and not self.expected.get("popups"):
             self.marks.clicked(x,y,self.backend.region);self.place_marks()
-        if self.observation:
+        if self.observation and self.observation["region"]==bounds and self.keywindow(self.expected)==self.keywindow(window):
             from PIL import Image,ImageChops
             with Image.open(path) as before,Image.open(self.observation["image"]) as after:
                 if before.size==after.size and ImageChops.difference(before.convert("RGB"),after.convert("RGB")).getbbox() is None:
@@ -506,12 +515,12 @@ class Session:
         if self.quiet:
             if refresh_focus:self.expected_focus=next((b for b in self.accessibility(current) if b.get("focused")),None)
             return "입력 완료"
-        path,bounds=self.capture()
-        fresh=self.current()
-        if self.keywindow(fresh)!=self.keywindow(current) or fresh["epoch"]!=window["epoch"]:
-            raise DeskError(6,"결과 화면을 읽는 중 창·사용자 입력이 바뀌었습니다")
-        # Recognize the result capture once; reuse its elements and picture for the next action.
-        return self.observe(frame=(path,bounds,fresh))
+        def checked_window():
+            fresh=self.current()
+            if self.keywindow(fresh)!=self.keywindow(current) or fresh["epoch"]!=current["epoch"]:
+                raise DeskError(6,"결과 화면을 읽는 중 창·사용자 입력이 바뀌었습니다")
+            return fresh
+        return self.observe(frame=self.result_frame(current,checked_window))
 
     def key(self,combo,window=None,repeat=1):
         self.idle()
@@ -575,8 +584,7 @@ class Session:
         current=checked_window();self.expected=current;self.expected_focus=None
         CLICK.invalidate(STATE);self.observation=None
         if self.quiet:return "키 유지 검사 완료"
-        path,bounds=self.capture();current=checked_window();self.expected=current
-        return self.observe(frame=(path,bounds,current))
+        return self.observe(frame=self.result_frame(current,checked_window))
 
     def dispatch(self,argv):
         self.quiet=bool(argv and argv[0]=="-q")
@@ -728,14 +736,9 @@ class Session:
             if len(args)!=4:raise DeskError(2,"desk drag X Y X2 Y2")
             x,y,x2,y2=map(float,args);self.idle()
             if not self.observation:raise DeskError(6,"desk see/shot으로 먼저 확인하세요")
-            window=self.current(self.observation["window"]);token=CLICK.prepare(STATE,[x,y],self.keywindow(window))
+            window=self.current(self.observation["window"])
             if not CLICK.contains(self.observation["region"],x2,y2):raise DeskError(6,"드래그 끝점도 관측한 화면 안이어야 합니다. desk shot --full로 확인하세요")
-            path,bounds=self.capture();binding=self.binding_at(self.accessibility(window),x,y)
-            CLICK.verify_initial(token,path,bounds,binding)
-            if not window.get("popups"):
-                self.marks.mark_target(token["box"],self.backend.region);self.place_marks()
-            path,bounds,current,settled=self.arrive(x,y,window,token,binding)
-            CLICK.finalize(STATE,token,path,bounds,binding,current,settled)
+            self.approach(x,y,window)
             try:self.require(self.backend.button(272,True,window));self.move(x2,y2,window)
             finally:self.backend.button(272,False,window)
             result=self.after(window);self.marks.clicked(x2,y2,self.backend.region);self.place_marks();return result
