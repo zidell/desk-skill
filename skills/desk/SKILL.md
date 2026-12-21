@@ -18,7 +18,7 @@ OS를 자동 선택하는 하나의 스킬이다. 에이전트가 판단하고, 
   SSH로 접속한 셸이면 `desk-ssh run`으로 콘솔 Terminal.app을 거쳐 실행한다(docs/macos.md "SSH로 접속한 셸에서 쓸 때").
 - Windows: `desk.exe`/`desk.cmd` → `desk.py` → C# Win32·UI Automation + WinRT OCR 또는 PP-OCRv5 + PyTorch CUDA/CPU.
   처음 준비하거나 명령을 못 찾으면 [docs/windows.md](docs/windows.md)를 읽는다.
-  OpenSSH 셸에서는 최초 한 번 `desk.exe ssh-setup`으로 로그인 데스크톱 브리지를 설치한다. 이후 같은 `desk.exe` 명령이 화면 세션으로 자동 전달된다.
+  OpenSSH 셸에서는 최초 한 번 `desk.exe ssh-setup`으로 로그인 데스크톱 브리지를 설치한다. 이후 같은 `desk.exe` 명령이 화면 세션으로 자동 전달된다. 실행기 응답이 끊기면 직전 입력을 반복하지 않고 현재 창과 결과를 확인한다.
 - Linux: `desk` → `desk.py` → Linux 공통 명령·세션·OCR·접근성 계층 → KDE Wayland / X11 어댑터.
   설치·지원 범위·재검증은 [docs/linux.md](docs/linux.md). KDE Wayland는 LayerShellQt 패널·KWin 안전 어댑터·Spectacle 캡처를 쓴다.
   GNOME·그 밖의 Wayland compositor는 안전 어댑터가 없어 입력을 거부한다. XWayland를 전체 Wayland 제어로 대체하지 않는다.

@@ -28,7 +28,7 @@ desk tunnel user@server /srv/project
 
 열린 서버 셸에서 `desk bridge-info`로 대상을 확인한 뒤 에이전트를 실행합니다. 같은 프로젝트에는 마지막으로 접속한 클라이언트가 연결됩니다. 셸을 종료하면 중계도 끝납니다. [SSH 중계 설정과 사용 예시](skills/desk/docs/tunnel.md)를 참고하세요.
 
-Windows 자체에 OpenSSH로 접속한 경우에는 로그인 데스크톱 브리지를 통해 같은 Windows 화면에서 명령을 실행할 수 있습니다. 중계가 없으면 로컬 에이전트에 붙여넣을 요청문을 만들어 전달합니다.
+Windows 자체에 OpenSSH로 접속한 경우에는 로그인 데스크톱 브리지를 통해 같은 Windows 화면에서 명령을 실행할 수 있습니다. 세션 안에서 명령 실행기를 재사용합니다. [기존 Windows 실행기 갱신 방법](skills/desk/docs/windows.md#ssh-명령-실행기)을 참고하세요. 중계가 없으면 로컬 에이전트에 붙여넣을 요청문을 만들어 전달합니다.
 
 ## 왜 필요한가
 
