@@ -262,6 +262,7 @@ class Session:
         if self.active:raise DeskError(2,"이미 제어 세션이 실행 중입니다. 중지 상태는 새 요청에서 end 후 begin으로 시작하세요")
         (STATE/"stopped").unlink(missing_ok=True);CLICK.invalidate(STATE)
         self.expected=None;self.expected_focus=None;self.observation=None
+        self.links={}
         self.baseline=self.captured_view=None
         self.dialogs=self.seen_dialogs=()
         self.partial=None
@@ -808,6 +809,90 @@ class Session:
             raise DeskError(6,"클릭 지점에서 다른 컨트롤이 겹칩니다")
         return b
 
+    @staticmethod
+    def link_signature(path,bounds):
+        # Keep only a digest of the entire capture, never a reusable textual selector.
+        return tuple(bounds),hashlib.sha256(path.read_bytes()).digest()
+
+    def link_guard(self,window,controls):
+        if window.get("popups") or self.dialogs or controls:
+            raise DeskError(6,"팝업·대화상자 또는 접근성 컨트롤이 있습니다. 전체 화면을 확인하세요")
+
+    def link_mark(self,args):
+        if (len(args) not in (1,3) or not args[0].isidentifier() or len(args[0])>32
+                or len(args)==3 and (args[1]!="--confirmed" or not args[2].isdecimal())):
+            raise DeskError(2,"desk link-mark 이름 [--confirmed 확인한글자번호]")
+        if len(self.links)>=24 and args[0] not in self.links:
+            raise DeskError(2,"같은 세션에 등록할 수 있는 화면은 24개입니다")
+        view=self.observation
+        if not view or self.partial or not view["elements"] or not self.baseline:
+            raise DeskError(6,"desk see로 창 전체를 읽고 그림을 확인하세요")
+        window=self.current(view["window"])
+        self.link_guard(window,view["bindings"])
+        if any(abs(a-b)>1 for a,b in zip(view["region"],self.front_region(window))):
+            raise DeskError(6,"활성 창 전체가 필요합니다")
+        box=None
+        if len(args)==3:
+            i=int(args[2])-1
+            if not 0<=i<len(view["elements"]):raise DeskError(2,"글자 번호 범위 밖입니다")
+            e=view["elements"][i]
+            if e["kind"]!="글자" or "O" not in e["src"] or not e["name"] or "*" in e["name"]:
+                raise DeskError(2,"가리지 않은 OCR 글자만 링크로 등록할 수 있습니다")
+            box=list(e["box"])
+        signature=self.link_signature(Path(view["image"]),view["region"])
+        self.links[args[0]]=(self.keywindow(window),signature,box)
+        return "링크 화면 등록" if box else "도착 화면 등록"
+
+    def link_run(self,args):
+        if self.quiet or not 2<=len(args)<=9 or any(name not in self.links for name in args):
+            raise DeskError(2,"desk link-run 출발 [경유 …] 도착 (등록된 화면 2~9개)")
+        route=[self.links[name] for name in args]
+        if any(not box or sig==route[i+1][1] for i,(_,sig,box) in enumerate(route[:-1])):
+            raise DeskError(2,"각 이동에 확인된 링크와 구별되는 다음 화면이 필요합니다")
+        if not self.expected:raise DeskError(6,"출발 창을 먼저 확인하세요")
+        initial=self.current(self.expected)
+        if any(key!=self.keywindow(initial) for key,_,_ in route):
+            raise DeskError(6,"등록한 창 또는 위치가 다릅니다")
+        completed=0
+        try:
+            for i,(_,signature,box) in enumerate(route):
+                self.show_message(f"링크 화면 확인 {i+1}/{len(route)}")
+                deadline=time.monotonic()+5
+                while True:
+                    window=self.current(initial)
+                    self.link_guard(window,self.input_controls(window))
+                    frame=self.result_frame(window,lambda:self.current(initial))
+                    path,bounds,window=frame
+                    if self.link_signature(path,bounds)==signature:break
+                    if not i or time.monotonic()>=deadline:
+                        raise DeskError(6,"등록한 화면과 다릅니다")
+                self.link_guard(window,self.input_controls(window))
+                if i==len(route)-1:
+                    output=self.observe(frame=frame)
+                    view=self.observation
+                    self.link_guard(view["window"],view["bindings"])
+                    if self.link_signature(Path(view["image"]),view["region"])!=signature:
+                        raise DeskError(6,"마지막 화면이 인식 중 바뀌었습니다")
+                    completed=i
+                    return f"링크 이동 {i}단계 확인 완료\n"+output
+                completed=i
+                CLICK.observe(STATE,path,bounds,self.keywindow(window),epoch=str(window["epoch"]))
+                self.observation={"window":window,"image":str(path),"region":bounds,"elements":[],"bindings":[]}
+                self.baseline=self.captured_view
+                self.partial=None
+                x,y,w,h=box
+                self.quiet=True
+                self.click(x+w/2,y+h/2,requested=box,verify=lambda live:self.link_guard(window,live))
+                self.quiet=False
+        except (DeskError,CLICK.StaleClick) as error:
+            if isinstance(error,DeskError) and error.code==3:raise
+            raise DeskError(6,f"{completed}/{len(route)-1}단계 확인 완료. {error} 직전 클릭을 반복하지 말고 desk see로 확인하세요") from error
+        finally:
+            self.quiet=False
+            if completed!=len(route)-1:
+                self.observation=self.expected=self.expected_focus=None
+                CLICK.invalidate(STATE)
+
     def navigate(self,args):
         if self.quiet:raise DeskError(2,"navigate는 최종 화면 확인을 생략할 수 없습니다")
         steps,stops=self.navigation_plan(args)
@@ -927,6 +1012,8 @@ class Session:
             self.active=False;self.panel.hide();self.marks.hide();CLICK.invalidate(STATE);self.show_message("제어 끝")
             self.QtCore.QTimer.singleShot(0,self.app.quit);return "제어 끝"
         self.check()
+        if command=="link-mark":return self.link_mark(args)
+        if command=="link-run":return self.link_run(args)
         if command=="navigate":return self.navigate(args)
         if command=="sequence":return self.sequence(args)
         if command=="say":self.show_message(" ".join(args));return "기록함"
@@ -1169,6 +1256,7 @@ HELP="""desk begin [--stream] '요청' | say '설명' | status | stop | end | do
 desk see | look [--id 창ID] [--region x,y,w,h] | front [--id 창ID]
 desk shot [--full|--region x,y,w,h] | read [--window]
 desk click|dclick|rclick X Y | click-el N [--force] | click-text '이름' [N] [--force]
+desk link-mark 이름 [--confirmed 글자번호] | link-run 출발 [경유 …] 도착
 desk navigate '{"steps":[{"click":"Topics","expect":"Index"},{"click":"Index","expect":"Home"}],"stopOn":["Login"]}'
 desk sequence '[{"kind":"key","args":["primary+f"]},{"kind":"type","text":"검색어"}]'
 desk key primary+l | type '텍스트' | move X Y | drag X Y X2 Y2
