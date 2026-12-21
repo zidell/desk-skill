@@ -49,7 +49,7 @@ Windows 자체에 OpenSSH로 접속한 경우에는 로그인 데스크톱 브�
 
 ### Linux에서 연속 작업하기
 
-Linux에서 `desk front --id 창ID`는 화면을 캡처하지 않고 활성 창이 맞는지 확인합니다. 결과 위치를 알면 `desk see --id 창ID --region x,y,w,h`로 활성 창의 해당 부분만 인식합니다. 창 ID는 `desk windows`에서 확인합니다.
+Linux에서 `desk front --id 창ID`는 화면을 캡처하지 않고 활성 창이 맞는지 확인합니다. 먼저 활성 창 전체를 읽고, 결과 위치를 알면 `desk see --id 창ID --region x,y,w,h`로 해당 부분만 인식합니다. 팝업이나 영역 밖 변화가 감지되면 입력을 중단하고 창 전체를 다시 확인합니다. 창 ID는 `desk windows`에서 확인합니다.
 
 이미 정해진 입력은 `desk sequence`로 한 번에 전달하고 마지막 결과를 확인할 수 있습니다. KDE Wayland에서 `desk begin --stream '작업명'`을 실행하고 화면 공유를 승인하면 세션 동안 최신 화면을 로컬에서 받아 씁니다. 일반 실행은 기존 Spectacle을 사용합니다. [Linux 사용법과 실험 옵션](skills/desk/docs/linux.md)을 참고하세요.
 

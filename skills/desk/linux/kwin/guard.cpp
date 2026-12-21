@@ -76,7 +76,7 @@ class Guard : public QObject, public InputEventFilter {
         if(!live()||locked()||QFile::exists(state+"/stopped"))return false;
         if(generation!=QString::number(epoch))return false;
         const auto want=QJsonDocument::fromJson(expected.toUtf8()).object(), current=window();
-        return !want.isEmpty() && want["id"]==current["id"] && want["pid"]==current["pid"] && want["box"]==current["box"];
+        return !want.isEmpty() && want["id"]==current["id"] && want["pid"]==current["pid"] && want["box"]==current["box"] && want["popups"]==current["popups"];
     }
 public:
     Guard():InputEventFilter(InputFilterOrder::VirtualTerminal){

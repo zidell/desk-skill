@@ -167,7 +167,7 @@ class X11:
 
     def allowed(self, expected):
         current = self.snapshot()
-        return self.armed and not current["locked"] and not (self.state / "stopped").exists() and all(current[k] == expected[k] for k in ("id","pid","box","epoch"))
+        return self.armed and not current["locked"] and not (self.state / "stopped").exists() and all(current[k] == expected[k] for k in ("id","pid","box","epoch","popups"))
 
     def motion(self, x, y, window):
         if not self.allowed(window):

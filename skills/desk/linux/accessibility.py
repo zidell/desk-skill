@@ -62,6 +62,7 @@ def collect(window):
     desktop.clear_cache_single()
     result, warnings = [], []
     focused = []
+    dialogs = []
     apps = [desktop.get_child_at_index(i) for i in range(desktop.get_child_count())]
     for app in apps:
         if app.get_process_id() != window["pid"]:
@@ -105,6 +106,8 @@ def collect(window):
                                     "id":str(window["pid"])+":"+node.path})
                 if visible:
                     role=node.get_role_name().lower(); mapped=roles.get(role)
+                    if role in ("alert","dialog","file chooser","password text") or states.contains(Atspi.StateType.MODAL):
+                        dialogs.append((role,node.path))
                     if role=="text" and states.contains(Atspi.StateType.EDITABLE):mapped="AXTextField"
                     if mapped:
                         component=node.get_component_iface()
@@ -129,7 +132,7 @@ def collect(window):
             except Exception as error:
                 if not warnings:warnings.append("접근성 일부 읽기 실패: "+type(error).__name__)
         if pending:warnings.append("접근성 조회 한도에 도달해 일부 컨트롤이 빠졌습니다")
-    return {"bindings":result,"warnings":warnings,"focus":resolve_focus(focused,result)}
+    return {"dialogs":sorted(dialogs),"bindings":result,"warnings":warnings,"focus":resolve_focus(focused,result)}
 
 
 def response(window):

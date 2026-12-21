@@ -133,6 +133,11 @@ def doctor():
 
 class Session:
     ocr_cache=None
+    baseline=None
+    captured_view=None
+    dialogs=()
+    seen_dialogs=()
+    partial=None
 
     def __init__(self, app):
         self.ocr_events=[]
@@ -239,6 +244,8 @@ class Session:
         # Do not use the agent's own host or a terminal as an accidental input target.
         if window["pid"]==os.getpid() or (any(n in window["app"].lower() for n in ("ghostty","konsole","gnome-terminal","wezterm","codex")) and window["id"]!=getattr(self,"explicit_terminal_id",None)):
             raise DeskError(1,"에이전트 터미널·호스트 창입니다. 대상 앱을 desk open으로 먼저 앞으로 가져오세요")
+        if expected is not None and expected.get("popups",[])!=window.get("popups",[]):
+            raise DeskError(6,"팝업이 바뀌었습니다. desk see로 확인하세요")
         if expected is not None and (self.keywindow(window)!=self.keywindow(expected) or window["epoch"]!=expected["epoch"]):
             raise DeskError(6,"마지막으로 본 뒤 창·위치·사용자 입력이 바뀌었습니다. desk see로 다시 확인하세요")
         return window
@@ -254,6 +261,9 @@ class Session:
         if self.active:raise DeskError(2,"이미 제어 세션이 실행 중입니다. 중지 상태는 새 요청에서 end 후 begin으로 시작하세요")
         (STATE/"stopped").unlink(missing_ok=True);CLICK.invalidate(STATE)
         self.expected=None;self.expected_focus=None;self.observation=None
+        self.baseline=self.captured_view=None
+        self.dialogs=self.seen_dialogs=()
+        self.partial=None
         session=os.environ.get("XDG_SESSION_TYPE", "wayland" if os.environ.get("WAYLAND_DISPLAY") else "x11")
         if session=="wayland":
             from wayland import Wayland
@@ -287,7 +297,8 @@ class Session:
         prune_shots(STATE/"shots",protected)
         if getattr(self.backend,"stream",False):self.backend.discard_pending()
         self.marks.hidden_for_capture=True;self.marks.hide()
-        keep_panel=self.popup_pending or bool(self.backend.snapshot().get("popups"))
+        active=self.backend.snapshot()
+        keep_panel=self.popup_pending or bool(active.get("popups"))
         if not keep_panel:self.panel.hide()
         self.pump(.07)
         try:
@@ -313,6 +324,16 @@ class Session:
             if min(visible[2:])>0:
                 x,y,w,h=visible;sx,sy=image.width/bounds[2],image.height/bounds[3]
                 ImageDraw.Draw(image).rectangle((math.floor((x-bounds[0])*sx),math.floor((y-bounds[1])*sy),math.ceil((x+w-bounds[0])*sx),math.ceil((y+h-bounds[1])*sy)),fill="black")
+        # Keep the visible window in RAM only, before cropping the OCR input.
+        self.captured_view=None
+        if active.get("box"):
+            x,y,w,h=CLICK.intersect(active["box"],bounds)
+            sx,sy=image.width/bounds[2],image.height/bounds[3]
+            left,top=round((x-bounds[0])*sx),round((y-bounds[1])*sy)
+            right,bottom=round((x+w-bounds[0])*sx),round((y+h-bounds[1])*sy)
+            if right>left and bottom>top:
+                self.captured_view=(self.keywindow(active),(bounds[0]+left/sx,bounds[1]+top/sy,sx,sy),
+                                    image.crop((left,top,right,bottom)).convert("RGB"))
         if region:
             if min(region[2:])<=0 or CLICK.intersect(region,bounds)!=list(region):raise DeskError(2,"캡처 영역이 선택한 화면 밖입니다")
             x,y,w,h=region;ox,oy,bw,bh=bounds
@@ -326,11 +347,31 @@ class Session:
         path=STATE/"shots"/(uuid.uuid4().hex+".png");image.save(path,compress_level=1)
         return path,bounds
 
+    def check_outside(self,window,region):
+        from PIL import ImageChops
+        before,now=self.baseline,self.captured_view
+        if (window.get("popups") or not before or not now or before[:2]!=now[:2]
+                or now[0]!=self.keywindow(window) or before[2].size!=now[2].size):
+            raise DeskError(6,"팝업 또는 창 확인이 필요합니다. desk see로 창 전체를 확인하세요")
+        ox,oy,sx,sy=now[1]
+        x,y,w,h=region
+        diff=ImageChops.difference(before[2],now[2])
+        diff.paste((0,0,0),(round((x-ox)*sx),round((y-oy)*sy),round((x+w-ox)*sx),round((y+h-oy)*sy)))
+        if diff.getbbox():
+            raise DeskError(6,"영역 밖 화면이 바뀌었습니다. desk see로 대화상자 여부를 확인하세요")
+
+    def input_controls(self,window):
+        controls=self.accessibility(window)
+        if self.dialogs!=self.seen_dialogs:
+            raise DeskError(6,"대화상자 또는 암호 입력칸이 바뀌었습니다. desk see로 확인하세요")
+        return controls
+
     def accessibility(self, window):
         try:
             result=self.accessibility_worker.request(window,self.pump,timeout=5)
         except (OSError,EOFError,TimeoutError,ValueError):
             result={"bindings":[],"warnings":["접근성 도구 응답 실패: 화면 픽셀·OCR만 사용합니다"]}
+        self.dialogs=tuple(result.get("dialogs",()))
         self.last_focus=result.get("focus")
         self.warnings.extend(result["warnings"])
         self.warnings=list(dict.fromkeys(self.warnings))[-32:]
@@ -435,6 +476,7 @@ class Session:
         if "--id" in options and window["id"]!=options["--id"]:
             raise DeskError(6,"대상 창이 활성 창과 다릅니다. desk windows로 확인하세요")
         if command=="front":
+            if options and window.get("popups"):raise DeskError(6,"팝업이 있습니다. desk see로 확인하세요")
             if options:return "활성 창 일치"
             return json.dumps(window,ensure_ascii=False)
         frame=self.result_frame(window,lambda:self.current(window),region)
@@ -446,6 +488,7 @@ class Session:
         for _ in range(2):
             selected=self.front_region(window)
             if region is not None:
+                if window.get("popups"):raise DeskError(6,"팝업이 있습니다. desk see로 확인하세요")
                 selected=CLICK.intersect(region,selected)
                 if min(selected[2:])<=0:raise DeskError(2,"지정 영역이 활성 창 밖입니다")
             path,bounds=self.capture(selected)
@@ -465,6 +508,7 @@ class Session:
             path,bounds,window=frame
             self.current(window)
         for attempt in range(2):
+            if region is not None and (recognize or self.baseline):self.check_outside(window,bounds)
             elements,bindings=self.recognize(path,bounds,window) if recognize else ([],[])
             fresh=self.current(window)
             if frame is None or (window["title"]==fresh["title"] and window.get("popups")==fresh.get("popups")):
@@ -473,6 +517,14 @@ class Session:
             if attempt:raise DeskError(6,"인식 중 화면이 계속 바뀌었습니다. desk see로 다시 확인하세요")
             path,bounds,window=self.result_frame(fresh,lambda:self.current(fresh),region)
             self.warnings=[]
+        if recognize:
+            if region is not None and self.dialogs:
+                raise DeskError(6,"대화상자 또는 암호 입력칸이 있습니다. desk see로 확인하세요")
+            self.seen_dialogs=self.dialogs
+            if self.dialogs:self.warnings.append("대화상자 또는 암호 입력칸이 있습니다. 입력 전에 확인하세요")
+        self.partial=bounds if region is not None else None
+        # A region-only image cannot establish what was previously visible outside it.
+        if recognize or not self.partial:self.baseline=self.captured_view
         CLICK.observe(STATE,path,bounds,self.keywindow(window),elements,bindings,epoch=str(window["epoch"]))
         self.observation={"window":window,"image":str(path),"region":bounds,"elements":elements,"bindings":bindings}
         self.expected=window
@@ -522,13 +574,14 @@ class Session:
     def approach(self,x,y,window,requested=None):
         token=CLICK.prepare(STATE,[x,y],self.keywindow(window),requested)
         path,bounds=self.capture(self.observation["region"])
-        binding=self.binding_at(self.accessibility(window),x,y)
+        if self.partial:self.check_outside(window,bounds)
+        binding=self.binding_at(self.input_controls(window),x,y)
         CLICK.verify_initial(token,path,bounds,binding)
         if not window.get("popups"):
             self.marks.mark_target(token["box"],self.backend.region);self.place_marks()
         self.move(x,y,window)
         # Hover paint is not click evidence. Recheck identity and input immediately.
-        current=self.binding_at(self.accessibility(window),x,y)
+        current=self.binding_at(self.input_controls(window),x,y)
         CLICK.verify_arrival(STATE,token,binding,current)
         self.marks.target=None;self.marks.hide();self.pump(.005)
         self.current(window)
@@ -550,7 +603,7 @@ class Session:
         if mode=="double":
             if current is None:raise DeskError(6,"접근성 대상 없는 더블클릭은 첫 클릭 뒤 재확인이 필요합니다")
             self.current(window)
-            if not CLICK.same_binding(current,self.binding_at(self.accessibility(window),x,y)):raise DeskError(6,"첫 클릭 뒤 대상이 바뀌었습니다")
+            if not CLICK.same_binding(current,self.binding_at(self.input_controls(window),x,y)):raise DeskError(6,"첫 클릭 뒤 대상이 바뀌었습니다")
             try:self.require(self.backend.button(button,True,window))
             finally:self.backend.button(button,False,window)
         self.popup_pending=mode=="right"
@@ -574,7 +627,10 @@ class Session:
         if current["epoch"]!=window["epoch"]:raise DeskError(6,"입력 도중 사용자가 개입했습니다. 다시 화면을 확인하세요")
         self.expected=current
         if self.quiet:
-            if refresh_focus:self.expected_focus=next((b for b in self.accessibility(current) if b.get("focused")),None)
+            if self.keywindow(current)!=self.keywindow(window) or current.get("popups")!=window.get("popups"):
+                raise DeskError(6,"입력 뒤 창 또는 팝업이 바뀌었습니다. desk see로 확인하세요")
+            controls=self.input_controls(current)
+            if refresh_focus:self.expected_focus=next((b for b in controls if b.get("focused")),None)
             return "입력 완료"
         def checked_window():
             fresh=self.current()
@@ -587,8 +643,12 @@ class Session:
         self.idle()
         if window is None and self.expected is None:raise DeskError(6,"desk see/shot으로 대상 창을 먼저 확인하세요")
         window=self.current(window or self.expected)
+        if self.partial:
+            _,bounds=self.capture(self.partial)
+            self.check_outside(window,bounds)
+        controls=self.input_controls(window)
         if self.expected_focus and not (repeat>1 and combo.lower() in ("ctrl","control","primary")):
-            focus=next((b for b in self.accessibility(window) if b.get("focused")),None)
+            focus=next((b for b in controls if b.get("focused")),None)
             same=bool(focus) and all(self.expected_focus.get(k)==focus.get(k) for k in ("id","role","name","enabled")) and all(abs(a-b)<=1 for a,b in zip(self.expected_focus["box"],focus["box"]))
             if not same:
                 fields=("id","role","box","enabled")
@@ -769,7 +829,7 @@ class Session:
             self.idle();window=self.current(self.expected) if self.expected else self.current()
             if not force:
                 # Typing goes to whatever has focus. Refuse a known non-input; shortcut pages turn letters into commands.
-                self.last_focus=None;self.accessibility(window);focus=self.last_focus
+                self.last_focus=None;self.input_controls(window);focus=self.last_focus
                 if focus and CLICK.typing_focus(focus["role"],focus["editable"])=="refuse":
                     raise DeskError(1,CLICK.TYPING_REFUSED.format(role=focus["role"]))
             # Keep the offered selection alive for asynchronous Wayland clipboard
@@ -920,6 +980,7 @@ class Session:
             self.marks.target=None;self.marks.elements=[];self.marks.ripple=None;self.marks.hide()
             if result["code"]==6:
                 CLICK.invalidate(STATE);self.observation=None;self.expected=None;self.expected_focus=None
+                self.baseline=self.captured_view=None
         result["ocr"]=events
         try:connection.sendall(json.dumps(result,ensure_ascii=False).encode()+b"\n")
         except (BrokenPipeError,ConnectionResetError):

@@ -110,6 +110,10 @@ class LinuxFlow(unittest.TestCase):
         self.window = {'id': 1, 'pid': 2, 'box': [0, 0, 100, 100], 'epoch': 'fixture', 'app': 'Fixture', 'title': 'Test'}
         self.elements = [{'box': [10, 10, 20, 20], 'kind': 'button', 'name': 'OK', 'state': '', 'src': ['A']}]
         s = self.session
+        s.dialogs = ()
+        s.captured_view = None
+        s.check_outside = Mock()
+        s.input_controls = Mock(return_value=[])
         s.quiet = False
         s.current = Mock(return_value=self.window)
         s.capture = Mock(return_value=(Path(self.temp.name) / 'result.png', [0, 0, 100, 100]))
@@ -166,6 +170,15 @@ class LinuxFlow(unittest.TestCase):
         self.session.capture.assert_not_called()
         self.session.recognize.assert_not_called()
         self.assertIsNone(self.session.observation)
+
+    def test_quiet_input_never_adopts_new_dialog_or_popup(self):
+        s = self.session
+        s.quiet = True
+        for change in (dict(id=3), dict(popups=[{"id": 4}])):
+            s.current.return_value = dict(self.window, **change)
+            with self.assertRaises(self.scope['DeskError']):
+                s.after(self.window)
+            s.input_controls.assert_not_called()
 
     def test_user_intervention_during_capture_is_refused(self):
         self.session.current.side_effect = [self.window, {**self.window, 'epoch': 'changed'}]

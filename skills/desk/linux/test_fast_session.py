@@ -53,6 +53,52 @@ class ActiveWindowTests(unittest.TestCase):
         self.s.capture.assert_called_once_with([110,120,30,40])
 
 
+    def test_popup_prevents_region_capture_and_identity_fast_path(self):
+        self.window["popups"]=[{"id":"43","box":[400,300,50,50]}]
+        for args in (["front","--id","42"],["see","--region","110,110,40,40"]):
+            with self.assertRaises(desk.DeskError) as err:self.s.dispatch(args)
+            self.assertEqual(err.exception.code,6)
+        self.s.capture.assert_not_called()
+
+    def test_partial_ocr_requires_a_stable_surrounding_window(self):
+        s=self.s
+        transform=(100,100,1.5,1.5)
+        old=Image.new("RGB",(600,450),"white")
+        new=old.copy()
+        region=[110,110,40,40]
+        s.captured_view=(s.keywindow(self.window),transform,new)
+        with self.assertRaises(desk.DeskError):s.check_outside(self.window,region)
+        s.baseline=(s.keywindow(self.window),transform,old)
+        new.putpixel((15,15),(0,0,0))
+        s.check_outside(self.window,region)
+        new.putpixel((75,15),(0,0,0))
+        with self.assertRaises(desk.DeskError):s.check_outside(self.window,region)
+        s.captured_view=(s.keywindow(dict(self.window,id="different")),transform,old)
+        with self.assertRaises(desk.DeskError):s.check_outside(self.window,region)
+
+    def test_new_modal_blocks_return_even_without_previous_focus(self):
+        s=self.s
+        s.expected=self.window
+        s.expected_focus=None
+        s.warnings=[]
+        s.accessibility_worker=Mock()
+        s.pump=Mock()
+        for role in ("dialog","alert","password text"):
+            s.accessibility_worker.request.return_value={"dialogs":[[role,"path"]],"bindings":[],"warnings":[]}
+            with self.assertRaises(desk.DeskError) as err:s.key("return")
+            self.assertEqual(err.exception.code,6)
+        s.backend.chord.assert_not_called()
+
+    def test_partial_guard_survives_quiet_action(self):
+        s=self.s
+        s.partial=[110,110,40,40]
+        s.expected=self.window
+        s.observation=None
+        with self.assertRaises(desk.DeskError) as err:s.key("return")
+        self.assertEqual(err.exception.code,6)
+        s.backend.chord.assert_not_called()
+
+
 class StreamTests(unittest.TestCase):
     def setUp(self):
         try:
