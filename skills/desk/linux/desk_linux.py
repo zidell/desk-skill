@@ -1,6 +1,7 @@
 """Linux desk CLI and persistent visible session; display-specific code is in adapters."""
 import csv
 import fcntl
+import hashlib
 import importlib.util
 import io
 import json
@@ -52,7 +53,6 @@ def state_dir():
 
 def socket_path():
     # AF_UNIX path length is bounded even if DESK_STATE is a long test directory.
-    import hashlib
     runtime=Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp"))
     return runtime/("desk-"+str(os.getuid())+"-"+hashlib.sha256(str(STATE).encode()).hexdigest()[:16]+".sock")
 
@@ -76,11 +76,12 @@ def log(message):
         output.write(time.strftime("%Y-%m-%d %H:%M:%S ")+message.replace("\n"," ")+"\n")
 
 
-def run(argv, pump=None, timeout=15, input_data=None):
+def run(argv, pump=None, timeout=15, input_data=None, on_started=None):
     process=subprocess.Popen(argv,stdin=subprocess.PIPE if input_data is not None else subprocess.DEVNULL,
                              stdout=subprocess.PIPE,stderr=subprocess.PIPE)
     start=time.monotonic()
     try:
+        if on_started:on_started()
         while True:
             try:
                 pending,input_data=input_data,None
@@ -131,6 +132,8 @@ def doctor():
 
 
 class Session:
+    ocr_cache=None
+
     def __init__(self, app):
         self.ocr_events=[]
         from PyQt6 import QtCore,QtGui,QtWidgets
@@ -324,8 +327,11 @@ class Session:
         return result["bindings"]
 
     def recognize(self, path, bounds, window):
-        ocr=self.ocr_lines(path,bounds)
-        bindings=self.accessibility(window)
+        # Keep AT-SPI and its Qt event pump on the main thread while Tesseract runs.
+        bindings=[]
+        def read_controls():
+            bindings.extend(self.accessibility(window))
+        ocr=self.ocr_lines(path,bounds,on_started=read_controls)
         if self.occluded_panel_box:bindings=[b for b in bindings if CLICK.area(CLICK.intersect(b["box"],self.occluded_panel_box))==0]
         bindings=[{**b,"box":CLICK.intersect(b["box"],bounds)} for b in bindings if min(CLICK.intersect(b["box"],bounds)[2:])>0]
         (STATE/"ocr.tsv").write_text("\n".join(ocr))
@@ -335,22 +341,31 @@ class Session:
         for element in elements:element["src"]=sorted(element["src"])
         return elements,bindings
 
-    def ocr_lines(self, path, bounds, use="elements+image"):
+    def ocr_lines(self, path, bounds, use="elements+image", on_started=None):
         event={"use":use,"rows":None}
         self.ocr_events.append(event)
-        lines=self._ocr_lines(path,bounds)
+        # Cache only raw lines in memory. Always fuse and redact with current rules.
+        key=(tuple(bounds),hashlib.sha256(path.read_bytes()).digest())
+        if self.ocr_cache and self.ocr_cache[0]==key:
+            event["use"]="cache"
+            lines=self.ocr_cache[1]
+            if on_started:on_started()
+        else:
+            self.ocr_cache=None
+            lines=self._ocr_lines(path,bounds,on_started)
+            if lines:self.ocr_cache=(key,lines)
+        if "kor" not in self.ocr_languages:self.warnings.append("한국어 OCR 모델 없음: 영어 OCR만 사용합니다")
         event["rows"]=len(lines)
         return lines
 
-    def _ocr_lines(self, path, bounds):
+    def _ocr_lines(self, path, bounds, on_started):
         """Tesseract lines as "x,y,w,h<TAB>text" in screen coordinates."""
         if not self.ocr_languages:
             self.ocr_languages=run(["tesseract","--list-langs"],self.pump,timeout=5).splitlines()[1:]
         languages=self.ocr_languages
         if not languages:raise DeskError(2,"사용할 수 있는 OCR 언어 모델이 없습니다")
         language="kor+eng" if "kor" in languages and "eng" in languages else "eng" if "eng" in languages else languages[0]
-        if "kor" not in languages:self.warnings.append("한국어 OCR 모델 없음: 영어 OCR만 사용합니다")
-        tsv=run(["tesseract",str(path),"stdout","-l",language,"--psm","11","-c","tessedit_create_tsv=1"],self.pump,timeout=20)
+        tsv=run(["tesseract",str(path),"stdout","-l",language,"--psm","11","-c","tessedit_create_tsv=1"],self.pump,timeout=20,on_started=on_started)
         if not tsv.startswith("level\tpage_num\t"):raise DeskError(2,"OCR이 좌표 TSV를 반환하지 않았습니다")
         from PIL import Image
         with Image.open(path) as image:sx,sy=bounds[2]/image.width,bounds[3]/image.height

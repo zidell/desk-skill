@@ -129,13 +129,70 @@ class Evidence(unittest.TestCase):
         session.pump=lambda *_:None;session.accessibility=lambda _:[]
         session.ocr_events=[]
         session.warnings=[];session.occluded_panel_box=None;session.ocr_languages=None
-        with patch.object(desk_linux,"STATE",self.state),patch.object(desk_linux,"run",side_effect=["languages\neng\nkor\n",tsv,tsv]) as run:
+        with patch.object(desk_linux,"STATE",self.state),patch.object(desk_linux,"run",side_effect=["languages\neng\nkor\n",tsv]) as run:
             session.recognize(self.image,[0,0,400,200],{})
             elements,_=session.recognize(self.image,[0,0,400,200],{})
-        self.assertEqual(run.call_count,3)
-        self.assertEqual(session.ocr_events,[{"use":"elements+image","rows":2}]*2)
+        self.assertEqual(run.call_count,2)
+        self.assertEqual(session.ocr_events,[{"use":"elements+image","rows":2},{"use":"cache","rows":2}])
         self.assertEqual([e["name"] for e in elements],['"','다슈'])
         self.assertEqual(len((self.state/"ocr.tsv").read_text().splitlines()),2)
+    def test_ocr_cache_rechecks_controls_and_masks(self):
+        from unittest.mock import Mock,patch
+        from PIL import Image
+        import desk_linux as desk
+        session=object.__new__(desk.Session)
+        session.ocr_events=[];session.ocr_languages=["kor","eng"];session.occluded_panel_box=None
+        session.accessibility=Mock(side_effect=[[],[dict(self.binding,state="")]])
+        bounds=[0,0,400,200]
+        policy=self.state/"policy.json"
+        policy.write_text('{"rules":[]}')
+        duplicate=self.state/"copy.png";duplicate.write_bytes(self.image.read_bytes())
+        def scan(path,box,on_started):
+            on_started()
+            return ["200,100,30,30\tSample"]
+        session._ocr_lines=Mock(side_effect=scan)
+        with patch.object(desk,"STATE",self.state),patch.object(desk.FUSION,"USER_RULES",policy),patch.object(desk.FUSION,"_RULES",None):
+            first,_=session.recognize(self.image,bounds,{})
+            self.assertEqual(first[0]["name"],"Sample")
+            policy.write_text('{"rules":[{"literal":"Sample"}]}')
+            desk.FUSION._RULES=None
+            second,bindings=session.recognize(duplicate,bounds,{})
+            self.assertTrue(bindings)
+            self.assertIn("******",[el["name"] for el in second])
+            rows=desk.FUSION.ocr_rows(self.state/"ocr.tsv")
+            desk.FUSION.redact_image(duplicate,rows,0,0,400)
+            with Image.open(duplicate) as im:self.assertEqual(im.getpixel((210,110)),(48,48,48))
+        self.assertEqual(session._ocr_lines.call_count,1)
+        self.assertEqual(session.accessibility.call_count,2)
+
+    def test_ocr_cache_rejects_changed_frame_origin_empty_and_failure(self):
+        from unittest.mock import Mock
+        from PIL import Image
+        import desk_linux as desk
+        session=object.__new__(desk.Session)
+        session.ocr_events=[];session.ocr_languages=["kor","eng"]
+        session._ocr_lines=Mock(side_effect=[["first"],["offset"],desk.DeskError(2,"OCR"),[],["new"]])
+        bounds=[0,0,400,200]
+        self.assertEqual(session.ocr_lines(self.image,bounds),["first"])
+        bounds[0]=1
+        self.assertEqual(session.ocr_lines(self.image,bounds),["offset"])
+        with Image.open(self.image) as im:
+            im.putpixel((1,1),(1,2,3));im.save(self.image)
+        with self.assertRaises(desk.DeskError):session.ocr_lines(self.image,bounds)
+        self.assertEqual(session.ocr_lines(self.image,bounds),[])
+        self.assertEqual(session.ocr_lines(self.image,bounds),["new"])
+
+    def test_local_tool_runs_during_control_lookup(self):
+        import desk_linux as desk
+        flag=self.state/"ready"
+        def lookup():
+            deadline=time.monotonic()+3
+            while not flag.exists() and time.monotonic()<deadline:time.sleep(.01)
+            self.assertTrue(flag.exists())
+            flag.unlink()
+        script="import pathlib,sys,time;p=pathlib.Path(sys.argv[1]);p.touch()\nwhile p.exists():time.sleep(.01)"
+        desk.run([sys.executable,"-c",script,str(flag)],on_started=lookup,timeout=4)
+
     def test_malformed_recognition_rectangles_are_ignored(self):
         import desk_linux
         ocr=self.state/"bad.tsv"
