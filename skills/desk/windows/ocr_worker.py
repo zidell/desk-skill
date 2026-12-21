@@ -1,4 +1,5 @@
 """One CPU recognizer per visible Windows session. Exchange PNG and JSON bytes only."""
+import hashlib
 import io
 import json
 import os
@@ -31,17 +32,29 @@ def start(state,session,flags):
 
 def serve(state,session):
     def watch():
+        failures=0
         while True:
             time.sleep(.4)
             try:
                 if ((state/"stopped").exists() or (state/"panel-close").exists()
-                        or json.loads((state/"session.json").read_text(encoding="utf8"))["id"]!=session
-                        or time.time()-(state/"heartbeat").stat().st_mtime>10):
+                        or not (state/"session.json").exists()):
                     os._exit(0)
-            except (OSError,ValueError,KeyError):os._exit(0)
+                if json.loads((state/"session.json").read_text(encoding="utf8"))["id"]!=session:
+                    os._exit(0)
+                # The panel replaces its heartbeat file on every tick. A
+                # single transient sharing failure does not end the session.
+                if time.time()-(state/"heartbeat").stat().st_mtime<=10:
+                    failures=0
+                    continue
+            except (OSError,ValueError,KeyError):pass
+            failures+=1
+            if failures>=5:
+                print("OCR 종료: 패널 상태를 확인하지 못했습니다",file=sys.stderr,flush=True)
+                os._exit(0)
     threading.Thread(target=watch,daemon=True).start()
     key=(state/"ocr.auth").read_bytes()
     model=engine.load_engine()
+    previous=None
     with Listener(endpoint(session),family="AF_PIPE",authkey=key) as listener:
         (state/"ocr-ready").write_text(session)
         while True:
@@ -49,8 +62,15 @@ def serve(state,session):
                 with listener.accept() as conn:
                     if not conn.poll(3):continue
                     data=conn.recv_bytes(128*1024*1024)
-                    rows=engine.read(model,io.BytesIO(data))
-                    conn.send_bytes(json.dumps(rows).encode())
+                    digest=hashlib.sha256(data).digest()
+                    cached=previous is not None and previous[0]==digest
+                    if cached:rows=previous[1]
+                    else:
+                        previous=None
+                        rows=engine.read(model,io.BytesIO(data))
+                        if rows:previous=(digest,rows)
+                    conn.send_bytes(json.dumps({"rows":rows,"cached":cached}).encode())
+                    del data
             except (OSError,EOFError,ValueError):continue
 
 
@@ -70,7 +90,9 @@ def recognize(state,session,path,bounds,check_stop,alive):
         while not conn.poll(.05):
             check_stop()
             if time.monotonic()>deadline:raise TimeoutError("OCR 시간 초과")
-        rows=json.loads(conn.recv_bytes(8*1024*1024))
+        response=json.loads(conn.recv_bytes(8*1024*1024))
+        if not isinstance(response,dict):raise ValueError("OCR 응답 오류")
+        rows=response.get("rows")
     check_stop()
     engine.validate_rows(rows)
     with Image.open(io.BytesIO(data)) as im:w,h=im.size
@@ -79,7 +101,7 @@ def recognize(state,session,path,bounds,check_stop,alive):
     for x,y,width,height,text in rows:
         if x+width>w or y+height>h:raise ValueError("OCR 영역 초과")
         result.append({"box":[bounds[0]+x,bounds[1]+y,width,height],"text":text})
-    return result
+    return result,response.get("cached") is True
 
 
 if __name__=="__main__":

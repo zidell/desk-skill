@@ -354,7 +354,12 @@ def ocr(path, b, use="image"):
         import ocr_worker
         from multiprocessing import AuthenticationError
         try:
-            rows=ocr_worker.recognize(STATE,session["id"],path,b,check_stop,lambda:pid_alive(read("ocr.pid")))
+            check_stop()
+            if not pid_alive(read("ocr.pid")):
+                event["restart"]=True
+                if not ocr_worker.start(STATE,session["id"],BACKGROUND_FLAGS):raise OSError("OCR 준비 실패")
+            rows,cached=ocr_worker.recognize(STATE,session["id"],path,b,check_stop,lambda:pid_alive(read("ocr.pid")))
+            if cached:event["use"]="cache"
             if not rows:event["fallback"]="empty"
         except (OSError,EOFError,ValueError,AuthenticationError) as error:
             event["fallback"]=type(error).__name__
