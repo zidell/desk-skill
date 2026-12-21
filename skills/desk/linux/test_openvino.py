@@ -76,10 +76,10 @@ class OpenVinoTests(unittest.TestCase):
                 self.assertEqual(im.getpixel((40,65)),(255,255,255))
 
     def test_opt_out_and_install_marker(self):
-        with patch.object(ov,"PYTHON",self.path),patch.object(ov,"READY",self.folder/"ready"):
+        with patch.object(ov.desk_openvino,"PYTHON",self.path),patch.object(ov.desk_openvino,"READY",self.folder/"ready"):
             with patch.dict(os.environ,DESK_OCR_ENGINE="auto"):
                 self.assertFalse(ov.enabled())
-                ov.READY.touch()
+                ov.desk_openvino.READY.touch()
                 self.assertTrue(ov.enabled())
             with patch.dict(os.environ,DESK_OCR_ENGINE="tesseract"):
                 self.assertFalse(ov.enabled())

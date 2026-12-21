@@ -62,9 +62,10 @@ def check_stop():
         raise DeskError(3, STOP_MSG)
 
 
-def log(message):
+def log(message,display=True):
     with (STATE / "actions.log").open("a", encoding="utf-8") as f:
         f.write(time.strftime("%Y-%m-%d %H:%M:%S ") + message + "\n")
+    if not display:return
     write("panel-message", message)
     lines = load("panel-lines.json", [])
     if not lines or lines[-1] != message:
@@ -339,10 +340,30 @@ async def recognize(bitmap, b, scale, engines):
 OCR_EVENTS = []
 
 
+def accelerated():
+    return bool((load("session.json") or {}).get("openvino"))
+
+
 def ocr(path, b, use="image"):
     event = {"use": use, "rows": None}
     OCR_EVENTS.append(event)
-    rows = asyncio.run(ocr_async(path, b))
+    started=time.monotonic()
+    rows=None
+    session=load("session.json") or {}
+    if session.get("openvino"):
+        import ocr_worker
+        from multiprocessing import AuthenticationError
+        try:
+            rows=ocr_worker.recognize(STATE,session["id"],path,b,check_stop,lambda:pid_alive(read("ocr.pid")))
+            if not rows:event["fallback"]="empty"
+        except (OSError,EOFError,ValueError,AuthenticationError) as error:
+            event["fallback"]=type(error).__name__
+    if rows:event["engine"]="openvino"
+    else:
+        check_stop()
+        event["engine"]="winrt"
+        rows=asyncio.run(ocr_async(path, b))
+    event["ms"]=round((time.monotonic()-started)*1000)
     event["rows"] = len(rows)
     return rows
 
@@ -430,11 +451,12 @@ def show_scan(elements, b, w):
                                      for e in elements]})
 
 
-def snapshot(args=(), display=True, use_detector=True, frame=None):
+def snapshot(args=(), display=True, use_detector=True, frame=None, expected=None):
     wait_idle()
     observed_epoch = CLICK.input_epoch(STATE)
     if frame is None:
         before = window()
+        if expected and (signature(before),observed_epoch)!=expected:raise DeskError(6,"복구 도중 창이나 입력이 바뀌었습니다")
         b = region(args, before)
         raw = STATE / "screen.png"
         capture(raw, b)
@@ -449,6 +471,10 @@ def snapshot(args=(), display=True, use_detector=True, frame=None):
         fd = pool.submit(detector, raw, b) if use_detector else None
         try:
             texts = fo.result()
+        except DeskError as e:
+            if e.code==3:raise
+            texts=[]
+            warnings.append("OCR: "+str(e))
         except Exception as e:
             texts = []
             warnings.append("OCR: " + str(e))
@@ -467,7 +493,7 @@ def snapshot(args=(), display=True, use_detector=True, frame=None):
             det = ""
             warnings.append("검출기: " + str(e))
     after = window()
-    if signature(before) != signature(after):
+    if signature(before) != signature(after) or (expected and CLICK.input_epoch(STATE)!=observed_epoch):
         raise DeskError(6, "화면을 읽는 중 창이 바뀌어 결과를 사용하지 않음")
     if host_window(before):
         texts, det = [], ""
@@ -505,7 +531,7 @@ def snapshot(args=(), display=True, use_detector=True, frame=None):
             print("그림 없음: OCR 실패로 비밀값을 가릴 수 없어 그림을 내보내지 않음")
         else:
             fuse.draw_marks(elements, str(raw), b[0], b[1], b[2], str(out),
-                            rows=[(r["box"], r["text"]) for r in texts])
+                            rows=[(r["box"], r["text"]) for r in texts],whole_lines=accelerated())
             print(out)
     for warning in warnings:
         log("읽기 상태: " + warning)
@@ -570,9 +596,25 @@ def action(kind, args, box=None, text=None, observed_box=None):
                 item["plan"]["pixels"] = str(patch)
         request["actions"] = actions
         request["args"] = []
-    log("조作: " + kind)
-    result = native("step", structured=True, timeout=30,
-                    input_data=json.dumps(request, ensure_ascii=False).encode("utf-8"))
+    request["quiet"]=QUIET and kind in ("key","type","move","scroll","sequence")
+    log("조작: " + kind)
+    started=time.monotonic()
+    try:
+        result = native("step", structured=True, timeout=30,
+                        input_data=json.dumps(request, ensure_ascii=False).encode("utf-8"))
+    except DeskError as error:
+        if kind!="sequence" or error.code==3:raise
+        CLICK.invalidate(STATE)
+        (STATE/"expect.json").unlink(missing_ok=True)
+        (STATE/"elements.json").unlink(missing_ok=True)
+        if error.code==6 and CLICK.input_epoch(STATE)==epoch:
+            current=window()
+            if signature(current)==signature(w):
+                print("묶음 중단 · 현재 창을 다시 확인합니다. 직전 입력을 반복하지 마세요.")
+                snapshot(use_detector=False,expected=(signature(w),epoch))
+        raise
+    log("입력 측정 "+kind+" "+str(result.get("completed",1))+"단계 "+
+        str(round((time.monotonic()-started)*1000))+"ms 캡처 "+str(result.get("captures","-"))+"회",display=False)
     CLICK.invalidate(STATE)
     (STATE / "elements.json").unlink(missing_ok=True)
     if result["closed"]:
@@ -580,6 +622,9 @@ def action(kind, args, box=None, text=None, observed_box=None):
         print("대상 창 닫힘")
         return
     after = result["after"]
+    if result.get("quiet"):
+        remember(after)
+        return
     pre, post = STATE / "pre.png", STATE / "post.png"
     pre_box, post_box = result["preBox"], result["postBox"]
     changed, outside_changed = (True, True) if pre_box != post_box else image_changes(pre, post, pre_box, result["editBox"])
@@ -623,7 +668,7 @@ def ruler(path, out, b, texts=None):
     # The agent sees this picture: paint over the spans the printed text would mask (desk-see.py redact).
     fuse = module("desk_fusion", "desk-see.py")
     rows = [(r["box"], r["text"]) for r in (ocr(path, b) if texts is None else texts)]
-    fuse.paint_redactions(im, fuse.redact_rects(rows), b[0], b[1], b[2])
+    fuse.paint_redactions(im, fuse.redact_rects(rows,whole_lines=accelerated()), b[0], b[1], b[2])
     dr = ImageDraw.Draw(im)
     font = ImageFont.truetype(str(Path(os.environ["WINDIR"])/"Fonts"/"arial.ttf"), 13)
     step = 50 if b[2] < 1000 else 100
@@ -678,15 +723,23 @@ def begin(summary):
         hosts=[p.pid for p in psutil.Process().parents()]
     except ImportError:
         hosts=[os.getppid()]
-    save("session.json",{"id":uuid.uuid4().hex,"host_pids":hosts,"started":time.time()})
+    import ocr_worker
+    session={"id":uuid.uuid4().hex,"host_pids":hosts,"started":time.time(),
+             "openvino":ocr_worker.engine.enabled() and not (STATE/"use-winrt").exists()}
+    save("session.json",session)
     save("panel-lines.json", [])
     log("AI ▸ "+summary)
     write("highlight", "")
     if not panel_alive():
         start_panel()
+    if session["openvino"]:
+        try:ocr_worker.start(STATE,session["id"],BACKGROUND_FLAGS)
+        except OSError:
+            (STATE/"ocr.pid").unlink(missing_ok=True)
+            print("OpenVINO 시작 실패 · Windows OCR로 재확인합니다")
     ready=ensure_detector()
     print("제어 시작 · 중지: ESC 한 번 또는 패널 중지 버튼")
-    print("로컬: Windows OCR + UI Automation" + (" + GPU/CPU 아이콘 검출" if ready else " · 검출기 미설치/시작 실패 (desk doctor)"))
+    print("로컬: " + ("PP-OCRv5 / OpenVINO" if session["openvino"] else "Windows OCR") + " + UI Automation" + (" + GPU/CPU 아이콘 검출" if ready else " · 검출기 미설치/시작 실패 (desk doctor)"))
 
 
 def ask(args):
@@ -748,6 +801,8 @@ def doctor():
     from setup_windows import install_status
     info["skill_links"]=install_status()
     info["detector_weights"]=(STATE/"omni"/"weights"/"icon_detect_v3"/"model.pt").exists()
+    import ocr_worker
+    info["ocr_engine"]="openvino" if ocr_worker.engine.enabled() and not (STATE/"use-winrt").exists() else "winrt"
     info["local_vision"]=load("vision.json",{})
     info["desktop"]=native("window",structured=True,stopped=False)["desktop"]
     print(json.dumps(info,ensure_ascii=False,indent=2))
@@ -783,6 +838,17 @@ def dispatch(cmd,args):
     if cmd=="end":
         write("panel-close","1");(STATE/"session.json").unlink(missing_ok=True);(STATE/"expect.json").unlink(missing_ok=True);CLICK.invalidate(STATE);print("제어 끝");return
     if cmd in ("setup","install"):
+        if cmd=="setup" and args in (["--openvino"],["--winrt"]):
+            if panel_alive():raise DeskError(2,"제어 세션을 끝낸 뒤 OCR 엔진을 변경하세요")
+            if args==["--openvino"]:
+                import desk_openvino
+                desk_openvino.install()
+                (STATE/"use-winrt").unlink(missing_ok=True)
+                print("OpenVINO 준비 완료")
+            else:
+                write("use-winrt","1")
+                print("Windows OCR 선택")
+            return
         from setup_windows import setup
         setup(args,install=cmd=="install");return
     build()
@@ -872,10 +938,18 @@ def dispatch(cmd,args):
     if cmd=="sequence":
         actions=json.loads(args[0])
         if not isinstance(actions,list) or not 1<=len(actions)<=20:raise DeskError(2,"sequence는 행동 1~20개의 JSON 배열입니다.")
-        for item in actions:
+        for index,item in enumerate(actions):
+            if not isinstance(item,dict) or not isinstance(item.get("args",[]),list) or not isinstance(item.get("text",""),str):
+                raise DeskError(2,"묶음 동작 형식 오류")
+            if index and item.get("kind") in ("click","dclick","rclick"):
+                raise DeskError(2,"묶음 클릭은 첫 단계만 허용합니다")
+            if item.get("kind")=="type" and any(c in item.get("text","") for c in "\r\n\t"):
+                raise DeskError(2,"묶음의 줄바꿈·탭은 별도 키 단계로 지정하세요")
             if item.get("kind") not in ("click","dclick","rclick","move","scroll","key","type"):raise DeskError(2,"지원하지 않는 묶음 동작")
             item["args"]=list(map(str,item.get("args",[])))
             item["text"]=item.get("text","")
+            required={"click":2,"dclick":2,"rclick":2,"move":2,"scroll":4,"key":1,"type":0}
+            if len(item["args"])!=required[item["kind"]]:raise DeskError(2,"묶음 동작 인수 오류")
         action("sequence",actions);return
     if cmd=="type":
         text=" ".join(a for a in args if a not in ("--keys","--force"))
@@ -901,6 +975,7 @@ def dispatch(cmd,args):
 
 def main(argv):
     global QUIET
+    QUIET=False
     STATE.mkdir(parents=True,exist_ok=True);(STATE/"shots").mkdir(exist_ok=True)
     if argv and argv[0]=="-q":QUIET=True;argv=argv[1:]
     cmd=argv[0] if argv else "help"

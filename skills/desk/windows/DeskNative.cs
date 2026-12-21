@@ -177,7 +177,7 @@ static class Native {
     public static void Capture(string path,int[] b,bool report=true){CheckStop();Rectangle r=Rectangle.Intersect(new Rectangle(b[0],b[1],b[2],b[3]),SystemInformation.VirtualScreen);if(r.Width<=0||r.Height<=0)throw new DeskError(2,"빈 캡처 영역");using(var bitmap=new Bitmap(r.Width,r.Height,PixelFormat.Format32bppArgb)){using(var g=Graphics.FromImage(bitmap)){g.CopyFromScreen(r.Left,r.Top,0,0,r.Size,CopyPixelOperation.SourceCopy);}bitmap.Save(path,ImageFormat.Png);}if(report)Output(new {box=new int[]{r.Left,r.Top,r.Width,r.Height},path=path});}
     class StepWindow {public long hwnd {get;set;} public uint pid {get;set;} public int[] box {get;set;} public long focus {get;set;}}
     class StepPlan {public int[] point {get;set;} public int[] box {get;set;} public string pixels {get;set;} public ClickBinding observedBinding {get;set;} public string inputEpoch {get;set;}}
-    class StepRequest {public StepRequest[] actions {get;set;} public string kind {get;set;} public string[] args {get;set;} public string text {get;set;} public StepWindow expected {get;set;} public string epoch {get;set;} public StepPlan plan {get;set;}}
+    class StepRequest {public bool quiet=false; public StepRequest[] actions {get;set;} public string kind {get;set;} public string[] args {get;set;} public string text {get;set;} public StepWindow expected {get;set;} public string epoch {get;set;} public StepPlan plan {get;set;}}
     static int[] VisibleBox(int[] box){var r=Rectangle.Intersect(new Rectangle(box[0],box[1],box[2],box[3]),SystemInformation.VirtualScreen);return new[]{r.Left,r.Top,r.Width,r.Height};}
     static void CleanCapture(string path,int[] box){
         File.Delete(F("focus-hidden-ack"));Write("focus-hidden","1");
@@ -213,7 +213,40 @@ static class Native {
         }
         Write("click-guard.json",json.Serialize(new ClickToken(){point=plan.point,box=plan.box,pixels=armed,binding=binding,inputEpoch=plan.inputEpoch}));
     }
-    static Dictionary<string,object> RunStep(StepRequest request){
+    // Never adopt a same-process dialog as the new target of a batch.
+    static string BatchFocus(StepWindow original, bool editor){
+        var start=Stopwatch.StartNew();
+        do{
+            GuardTarget(original.hwnd,0);
+            if(!IsWindowEnabled(new IntPtr(original.hwnd)))
+                throw new DeskError(6,"대화상자로 묶음 중단");
+            try{
+                var focused=AutomationElement.FocusedElement;
+                if(focused==null)throw new DeskError(6,"포커스 확인 실패");
+                var c=focused.Current;
+                if(c.IsPassword)throw new DeskError(6,"암호 입력란에서 묶음 중단");
+                var id=string.Join(".",focused.GetRuntimeId());
+                var root=AutomationElement.FromHandle(new IntPtr(original.hwnd));
+                var element=focused;
+                for(int depth=0;depth<48 && element!=null;depth++){
+                    if(Automation.Compare(element,root)){
+                        if(!editor || (c.ControlType==ControlType.Edit && c.IsEnabled && !c.IsOffscreen))
+                            return id;
+                        break;
+                    }
+                    var a=element.Current;
+                    if(a.ControlType==ControlType.Window || a.IsPassword ||
+                       a.LocalizedControlType=="dialog" || a.LocalizedControlType=="대화 상자")
+                        throw new DeskError(6,"대화상자에서 묶음 중단");
+                    element=TreeWalker.ControlViewWalker.GetParent(element);
+                }
+            }catch(DeskError){throw;}catch(ElementNotAvailableException){}catch(InvalidOperationException){}
+            Thread.Sleep(10);
+        }while(start.ElapsedMilliseconds<450);
+        throw new DeskError(6,"대상 창의 입력 포커스를 확인하지 못해 묶음 중단");
+    }
+    static int captures;
+    static Dictionary<string,object> RunStep(StepRequest request,bool first=true,bool last=true){
         var expected=request.expected;
         lockedPid=expected.pid;lockedBox=expected.box;lockedEpoch=request.epoch;
         bool keys=request.kind=="key"||request.kind=="type";
@@ -221,33 +254,47 @@ static class Native {
         var before=Window();var preBox=VisibleBox((int[])before["box"]);
         bool pointer=!keys;int x=0,y=0;
         if(pointer){x=int.Parse(request.args[0]);y=int.Parse(request.args[1]);}
-        var editBox=request.kind=="type"?FocusEditBox():null;
-        string pre=F("pre.png"),post=F("post.png");CleanCapture(pre,preBox);
+        var editBox=!request.quiet&&first&&last&&request.kind=="type"?FocusEditBox():null;
+        string pre=F("pre.png"),post=F("post.png");
         bool pressing=new[]{"click","dclick","rclick","drag"}.Contains(request.kind);
+        if(pressing || (first && !request.quiet)){CleanCapture(pre,preBox);captures++;}
         if(pressing)ArmStep(request.plan,pre,preBox,x,y);
         Action(request.kind,request.args,expected.hwnd,keys?expected.focus:0,request.text,false);
-        Thread.Sleep(80);CheckStop();var after=Window();
+        if(last)Thread.Sleep(80);CheckStop();var after=Window();
         bool closed=request.kind=="key"&&request.args[0].Equals("alt+f4",StringComparison.OrdinalIgnoreCase)&&(uint)after["pid"]!=expected.pid;
         if(closed)return new Dictionary<string,object>{{"closed",true},{"after",after}};
         if((uint)after["pid"]!=expected.pid)throw new DeskError(6,"입력 뒤 다른 앱으로 바뀌었습니다.");
-        var postBox=VisibleBox((int[])after["box"]);CleanCapture(post,postBox);
+        var postBox=VisibleBox((int[])after["box"]);
+        if(last&&!request.quiet){CleanCapture(post,postBox);captures++;}
         if(pressing)ClickEffect(request.kind=="drag"?int.Parse(request.args[2]):x,request.kind=="drag"?int.Parse(request.args[3]):y,expected.hwnd);
-        return new Dictionary<string,object>{{"closed",false},{"before",before},{"after",after},{"preBox",preBox},{"postBox",postBox},{"editBox",editBox}};
+        return new Dictionary<string,object>{{"closed",false},{"captures",captures},{"quiet",request.quiet},{"before",before},{"after",after},{"preBox",preBox},{"postBox",postBox},{"editBox",editBox}};
     }
     static void Step(){
         Console.InputEncoding=Encoding.UTF8;
         var request=json.Deserialize<StepRequest>(Console.In.ReadToEnd());
         if(request.actions==null){Output(RunStep(request));return;}
         if(request.actions.Length==0||request.actions.Length>20)throw new DeskError(2,"행동 묶음은 1~20개입니다.");
-        StepWindow expected=request.expected;Dictionary<string,object> result=null;object before=null,preBox=null;
+        StepWindow original=request.expected,expected=original;
+        Dictionary<string,object> result=null;object before=null,preBox=null;
+        lockedEpoch=request.epoch;lockedPid=original.pid;lockedBox=original.box;
+        string editorId=null;
+        string title=Title(new IntPtr(original.hwnd));
         for(int i=0;i<request.actions.Length;i++){
-            var item=request.actions[i];item.expected=expected;item.epoch=request.epoch;
-            result=RunStep(item);
+            var item=request.actions[i];item.expected=expected;item.epoch=request.epoch;item.quiet=request.quiet;
+            if(i>0 && new[]{"click","dclick","rclick","drag"}.Contains(item.kind))
+                throw new DeskError(6,"새 클릭 전에 화면을 다시 확인하세요");
+            if(Title(new IntPtr(original.hwnd))!=title)throw new DeskError(6,"문서 전환으로 묶음 중단");
+            string id=BatchFocus(original,item.kind=="type");
+            if(editorId!=null && editorId!=id)throw new DeskError(6,"입력칸이 바뀌어 묶음 중단");
+            editorId=item.kind=="type"?id:null;
+            bool last=i==request.actions.Length-1;
+            result=RunStep(item,i==0,last);
             if((bool)result["closed"]){Output(result);return;}
-            if(i==0){before=result["before"];preBox=result["preBox"];File.Copy(F("pre.png"),F("sequence-pre.png"),true);}
+            if(i==0){before=result["before"];preBox=result["preBox"];}
             expected=json.Deserialize<StepWindow>(json.Serialize(result["after"]));
+            if(expected.hwnd!=original.hwnd || expected.pid!=original.pid || !expected.box.SequenceEqual(original.box))
+                throw new DeskError(6,"대상 창 또는 위치가 바뀌어 묶음 중단");
         }
-        File.Copy(F("sequence-pre.png"),F("pre.png"),true);
         result["before"]=before;result["preBox"]=preBox;result["editBox"]=null;
         result["completed"]=request.actions.Length;Output(result);
     }
