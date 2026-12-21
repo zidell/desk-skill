@@ -16,7 +16,7 @@ OS를 자동 선택하는 하나의 스킬이다. 에이전트가 판단하고, 
 
 - macOS: `desk` Bash → Swift/AppKit·Vision·Accessibility. 설치·권한은 [docs/macos.md](docs/macos.md).
   SSH로 접속한 셸이면 `desk-ssh run`으로 콘솔 Terminal.app을 거쳐 실행한다(docs/macos.md "SSH로 접속한 셸에서 쓸 때").
-- Windows: `desk.exe`/`desk.cmd` → `desk.py` → C# Win32·UI Automation + WinRT OCR + PyTorch CUDA/CPU.
+- Windows: `desk.exe`/`desk.cmd` → `desk.py` → C# Win32·UI Automation + WinRT OCR 또는 PP-OCRv5 + PyTorch CUDA/CPU.
   처음 준비하거나 명령을 못 찾으면 [docs/windows.md](docs/windows.md)를 읽는다.
   OpenSSH 셸에서는 최초 한 번 `desk.exe ssh-setup`으로 로그인 데스크톱 브리지를 설치한다. 이후 같은 `desk.exe` 명령이 화면 세션으로 자동 전달된다.
 - Linux: `desk` → `desk.py` → Linux 공통 명령·세션·OCR·접근성 계층 → KDE Wayland / X11 어댑터.
@@ -114,7 +114,8 @@ OS를 자동 선택하는 하나의 스킬이다. 에이전트가 판단하고, 
    Linux에서 여러 번 내려야 하는 공개 문서의 단순 탐색에는 `desk seek --fast '문구' X Y 6`을 쓸 수 있다. 중간 OCR이 문구를 놓칠 수 있으므로 가까운 항목·정확한 전수 확인·민감한 화면은 기본 탐색을 쓴다.
    Linux의 `seek`·`navigate`·`link-run`·`sequence`가 코드 1·6으로 멈추고 ‘현재 창 재확인 완료’가 있으면 함께 받은 OCR과 가린 그림으로 남은 동작을 다시 판단한다. 같은 입력을 반복하지 않는다. 결과가 없으면 개입·창 전환 여부부터 확인한다.
    Linux에서 접근성 컨트롤이 없는 정적 문서를 반복 탐색할 때만 `link-mark`와 `link-run`을 쓴다. 처음에는 창 전체를 읽고 가림 처리된 그림에서 읽기 전용 링크임을 확인한 뒤 `desk link-mark 시작 --confirmed 글자번호`로 등록한다. 직접 이동해 경유 화면도 같은 방식으로 확인하고 목적지는 `desk link-mark 도착`으로 등록한다. 같은 세션·창에서 같은 경로를 다시 갈 때 `desk link-run 시작 경유 도착`을 쓴다. 중단 시 전체 화면을 다시 확인한다. 확인·인증·변경·제출에는 사용하지 않는다.
-   Linux에서 다음 키 입력과 텍스트가 확정되어 있으면 `desk sequence` 한 번으로 실행한다. 첫 단계에만 좌표 클릭을 넣을 수 있다. 창이나 포커스가 바뀔 가능성이 있으면 단계를 분리한다.
+   Windows·Linux에서 다음 키 입력과 텍스트가 확정되어 있으면 `desk sequence` 한 번으로 실행한다. 첫 단계에만 좌표 클릭을 넣을 수 있다. 창이나 포커스가 바뀔 가능성이 있으면 단계를 분리한다.
+   Windows에서는 첫 화면의 활성 창을 읽고 링크를 확인한다. 보이지 않으면 본문에서 스크롤하고 다시 읽는다. 대화상자·인증·제출·문서 전환 전에 묶음을 끝낸다. 묶음이 코드 6으로 멈추면 함께 받은 가린 화면이나 새로 확인한 창을 기준으로 남은 동작만 판단한다. 이미 보낸 입력을 반복하지 않는다.
    Linux에서 창 일치 여부만 필요하면 `desk front --id 창ID`로 확인한다. 화면도 읽을 때는 별도 확인 없이 `desk see --id 창ID`를 쓴다. 탭은 창 ID만으로 구분할 수 없다.
    Linux에서 먼저 활성 창 전체를 읽는다. 대화상자·인증 요청이나 계획에 없는 페이지 전환이 예상되는 동작에서 묶음을 끝내고 창 전체를 확인한다. `front --id`만으로 대화상자 부재를 판단하지 않는다.
    KDE 화면 공유에서는 입력 커서로 추정되는 변화만 최대 두 번 새 화면과 대조한다. 그 뒤 코드 6이 나오면 깜빡임으로 단정하지 않고 전체 화면과 대화상자를 확인한다.

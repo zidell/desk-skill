@@ -218,7 +218,7 @@ static class Native {
         var start=Stopwatch.StartNew();
         do{
             GuardTarget(original.hwnd,0);
-            if(!IsWindowEnabled(new IntPtr(original.hwnd)))
+            if(!IsWindowEnabled(new IntPtr(original.hwnd)) || Class(new IntPtr(original.hwnd))=="#32770")
                 throw new DeskError(6,"대화상자로 묶음 중단");
             try{
                 var focused=AutomationElement.FocusedElement;
@@ -227,6 +227,8 @@ static class Native {
                 if(c.IsPassword)throw new DeskError(6,"암호 입력란에서 묶음 중단");
                 var id=string.Join(".",focused.GetRuntimeId());
                 var root=AutomationElement.FromHandle(new IntPtr(original.hwnd));
+                if(object.Equals(root.GetCurrentPropertyValue(WindowPattern.IsModalProperty,true),true))
+                    throw new DeskError(6,"모달 창에서 묶음 중단");
                 var element=focused;
                 for(int depth=0;depth<48 && element!=null;depth++){
                     if(Automation.Compare(element,root)){

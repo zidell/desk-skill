@@ -51,6 +51,8 @@ Windows 자체에 OpenSSH로 접속한 경우에는 로그인 데스크톱 브�
 
 Linux에서 `desk front --id 창ID`는 화면을 캡처하지 않고 활성 창이 맞는지 확인합니다. 먼저 활성 창 전체를 읽고, 결과 위치를 알면 `desk see --id 창ID --region x,y,w,h`로 해당 부분만 인식합니다. 팝업이나 영역 밖 변화가 감지되면 입력을 중단하고 창 전체를 다시 확인합니다. 창 ID는 `desk windows`에서 확인합니다.
 
+Windows에서는 기본 설치 후 `desk.exe setup --openvino`로 한국어·영어 인식 모델을 추가할 수 있습니다. 세션 동안 모델을 유지하고, 새 캡처가 직전 그림과 같으면 인식 결과를 재사용합니다. 실패하거나 결과가 비면 Windows OCR로 다시 읽습니다. [Windows 설치와 측정 결과](skills/desk/docs/windows.md)를 참고하세요.
+
 Linux에서는 기본 설치 후 `desk setup --openvino`로 로컬 OCR을 추가할 수 있습니다. 다음 제어 세션부터 모델을 한 번 불러와 재사용합니다. 인식 실패나 빈 결과는 Tesseract로 다시 확인합니다. 민감한 값이 감지된 그림은 해당 줄 전체를 가립니다. OCR이 놓친 값은 남을 수 있습니다. [설치와 측정 결과](skills/desk/docs/linux.md#openvino-선택-설치)를 참고하세요.
 
 Linux에서 문서의 링크를 찾을 때는 첫 화면부터 읽습니다. 문구가 보이지 않으면 `desk seek`가 지정한 본문에서 스크롤하며 후보를 찾습니다. 후보를 자동으로 클릭하지 않습니다. 탐색이 막히면 같은 창인지 확인한 뒤 가린 그림과 인식 결과를 함께 돌려줘 에이전트가 다음 동작을 판단할 수 있습니다.
@@ -151,7 +153,7 @@ macOS의 iPhone 미러링처럼 붙여넣기를 받지 않는 화면에서, 자�
 | 네이티브 helper | Swift (AppKit) | C# (Win32) | Python + KWin QML 어댑터 |
 | 화면 캡처 | `screencapture` | GDI | KDE Spectacle (Wayland) / X11 |
 | 접근성 정보 | Accessibility (AXUIElement) | UI Automation | AT-SPI |
-| OCR | Vision | Windows OCR (WinRT) | Tesseract 또는 PP-OCRv5 + OpenVINO (한국어·영어) |
+| OCR | Vision | Windows OCR (WinRT) 또는 PP-OCRv5 + OpenVINO | Tesseract 또는 PP-OCRv5 + OpenVINO (한국어·영어) |
 | 입력 | CGEvent | SendInput | KWin 어댑터 (Wayland) / XTest (X11) |
 | 패널 | AppKit 패널 | WinForms 창 | LayerShellQt (Wayland) / Qt (X11) |
 | 아이콘 검출 (선택) | OmniParser icon_detect + PyTorch | OmniParser icon_detect + PyTorch (CUDA/CPU) | — |
@@ -251,7 +253,7 @@ Codex 플러그인 자동 패치는 **0.4.0부터** 지원합니다.
 
 | 구성 요소 | 라이선스 | 위치 |
 |---|---|---|
-| [RapidOCR](https://github.com/RapidAI/RapidOCR/blob/main/LICENSE), [PP-OCRv5 모델](https://github.com/RapidAI/RapidOCR/blob/main/python/MODEL_LICENSES.md), [OpenVINO](https://github.com/openvinotoolkit/openvino/blob/master/LICENSE) | Apache-2.0 | Linux 선택 설치 시 사용자 캐시에 내려받음 |
+| [RapidOCR](https://github.com/RapidAI/RapidOCR/blob/main/LICENSE), [PP-OCRv5 모델](https://github.com/RapidAI/RapidOCR/blob/main/python/MODEL_LICENSES.md), [OpenVINO](https://github.com/openvinotoolkit/openvino/blob/master/LICENSE) | Apache-2.0 | Windows·Linux 선택 설치 시 사용자 캐시에 내려받음 |
 | [uv](https://github.com/astral-sh/uv) | MIT 또는 Apache-2.0 | Linux 선택 설치 시 없으면 사용자 캐시에 내려받음 |
 | AT-SPI 2.60.4 업스트림 소스 | LGPL-2.1-or-later | `skills/desk/linux/atspi_runtime/` ([README](skills/desk/linux/atspi_runtime/README.md)) |
 | Meson 1.9.1 | Apache-2.0 | `skills/desk/linux/atspi_runtime/` |

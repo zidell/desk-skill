@@ -138,11 +138,16 @@ def native(command, *args, structured=False, timeout=12, stopped=True, input_dat
 def pid_alive(pid):
     if not pid:
         return False
-    handle = ctypes.windll.kernel32.OpenProcess(0x1000, False, int(pid))
+    kernel = ctypes.windll.kernel32
+    kernel.OpenProcess.restype = ctypes.c_void_p
+    handle = kernel.OpenProcess(0x00100000, False, int(pid))  # SYNCHRONIZE
     if not handle:
         return False
-    ctypes.windll.kernel32.CloseHandle(handle)
-    return True
+    try:
+        # A retained process handle keeps a terminated PID openable.
+        return kernel.WaitForSingleObject(ctypes.c_void_p(handle), 0) == 0x102
+    finally:
+        kernel.CloseHandle(ctypes.c_void_p(handle))
 
 
 def panel_alive():

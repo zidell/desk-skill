@@ -206,6 +206,39 @@ class WindowsFlow(unittest.TestCase):
         self.win.CLICK = Mock()
         self.window = {'app': 'Fixture', 'title': 'Test'}
 
+    def test_quiet_sequence_skips_result_capture_processing(self):
+        w = self.win
+        result = dict(closed=False, after=self.window, quiet=True)
+        with patch.multiple(w, QUIET=True, wait_idle=Mock(), log=Mock(), load=Mock(return_value=dict(window=self.window)),
+                            blocked_host=Mock(), native=Mock(return_value=result), remember=Mock(),
+                            image_changes=Mock(), snapshot=Mock()):
+            w.CLICK.input_epoch.return_value = "a"
+            w.action("sequence", [{"kind": "key", "args": ["ctrl+l"]}])
+            w.remember.assert_called_once_with(self.window)
+            w.image_changes.assert_not_called()
+            w.snapshot.assert_not_called()
+
+    def test_sequence_interruption_never_replays_input(self):
+        w = self.win
+        for code, epoch, hwnd in [(6, "a", 1), (6, "b", 1), (6, "a", 2), (3, "a", 1)]:
+            with self.subTest(code=code, epoch=epoch, hwnd=hwnd):
+                target = dict(hwnd=1, pid=99, box=[0,0,100,100])
+                w.save("expect.json", dict(window=target, inputEpoch="a"))
+                w.CLICK.input_epoch.return_value = epoch
+                with patch.multiple(w, wait_idle=Mock(), blocked_host=Mock(), snapshot=Mock(),
+                                    native=Mock(side_effect=w.DeskError(code,"test")),
+                                    window=Mock(return_value=dict(target, hwnd=hwnd))):
+                    with self.assertRaises(w.DeskError) as error:
+                        w.action("sequence", [{"kind":"key","args":["tab"]}])
+                    self.assertEqual(error.exception.code, code)
+                    w.native.assert_called_once()
+                    if code == 6 and epoch == "a" and hwnd == 1:
+                        w.snapshot.assert_called_once_with(use_detector=False, expected=(w.signature(target),"a"))
+                    else:
+                        w.snapshot.assert_not_called()
+                    if code == 6:
+                        self.assertFalse((w.STATE/"expect.json").exists())
+
     def test_existing_window_is_ready_when_native_activation_returns(self):
         w = self.win
         with patch.multiple(w, build=Mock(), ensure_session=Mock(), wait_idle=Mock(),

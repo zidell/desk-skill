@@ -27,6 +27,7 @@ STATE = Path(TEMP.name)
 if os.environ.get("DESK_TEST_OUTPUT"):
     STATE = Path(os.environ["DESK_TEST_OUTPUT"])
     STATE.mkdir(parents=True,exist_ok=True)
+os.environ["DESK_STATE"] = str(STATE)
 ENV = {**os.environ, "DESK_STATE": str(STATE), "DESK_USER_IDLE": "1", "DESK_HANDOFF_IDLE": "1",
        "DESK_WINDOWS_INTERACTIVE": "1"}
 CLI = [sys.executable,"-X","utf8",str(ROOT/"desk.py")]
@@ -96,6 +97,63 @@ class Headless(unittest.TestCase):
         for path in [ROOT/"desk.py",ROOT/"desk-see.py",ROOT/"desk-ask.py",ROOT/"desk-click.py",*(ROOT/"windows").glob("*.py")]:
             compile(path.read_text(encoding="utf-8"),str(path),"exec")
 
+
+
+    def test_06_session_ocr(self):
+        import uuid
+        from PIL import Image, ImageDraw, ImageFont
+        sys.path.insert(0,str(ROOT/"windows"))
+        import desk_windows as w, ocr_worker
+        if not ocr_worker.engine.enabled():
+            self.skipTest("OpenVINO 선택 설치 필요")
+        self.assertEqual(w.STATE,STATE)
+        (STATE/"panel-close").unlink(missing_ok=True)  # begin resets the fixture after test_01
+        path=STATE/"session-fixture.png"
+        im=Image.new("RGB",(700,150),"white")
+        font=ImageFont.truetype(str(Path(os.environ["WINDIR"])/"Fonts"/"malgun.ttf"),40)
+        ImageDraw.Draw(im).text((20,30),"검증 ABC 12345",font=font,fill="black")
+        im.save(path)
+        def recognize(x=100):
+            (STATE/"heartbeat").touch()
+            rows=w.ocr(path,[x,200,700,150])
+            print(w.OCR_EVENTS[-1],flush=True)
+            return rows
+        from unittest.mock import patch
+        children=[]
+        spawn=subprocess.Popen
+        def track(*args,**kwargs):
+            children.append(spawn(*args,**kwargs))
+            return children[-1]
+        def shutdown():
+            (STATE/"panel-close").touch()
+            for child in children:
+                child.wait(timeout=6)
+            children.clear()
+            for _ in range(60):
+                if not w.pid_alive(w.read("ocr.pid")):return
+                time.sleep(.1)
+            self.fail("세션 종료 후 OCR이 남아 있음")
+        self.addCleanup((STATE/"session.json").unlink,missing_ok=True)
+        self.addCleanup((STATE/"panel-close").unlink,missing_ok=True)
+        w.save("session.json",{"id":uuid.uuid4().hex,"openvino":True})
+        for attempt in range(2):
+            (STATE/"panel-close").unlink(missing_ok=True)
+            try:
+                with patch.object(ocr_worker.subprocess,"Popen",track):
+                    rows=recognize()
+                self.assertEqual(w.OCR_EVENTS[-1]["engine"],"openvino")
+                self.assertTrue(w.OCR_EVENTS[-1]["restart"])
+                self.assertIn("12345","".join(r["text"] for r in rows).replace(" ",""))
+                shifted=recognize(300)
+                self.assertEqual(w.OCR_EVENTS[-1]["use"],"cache")
+                self.assertEqual(shifted[0]["box"][0],rows[0]["box"][0]+200)
+                if attempt:
+                    Image.new("RGB",im.size,"white").save(path)
+                    recognize()
+                    self.assertEqual(w.OCR_EVENTS[-1]["fallback"],"empty")
+                    self.assertEqual(w.OCR_EVENTS[-1]["engine"],"winrt")
+            finally:
+                shutdown()
 
 
 @unittest.skipUnless(WIDGET,"--widget은 사용자 앱 입력 없이 위젯·인식 표시 구성 요소를 검증합니다")
