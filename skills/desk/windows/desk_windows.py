@@ -465,6 +465,15 @@ def show_scan(elements, b, w):
 
 def snapshot(args=(), display=True, use_detector=True, frame=None, expected=None):
     wait_idle()
+    start = time.perf_counter()
+    event_index = len(OCR_EVENTS)
+    def timed(name, fn, *args, **kwargs):
+        t = time.perf_counter()
+        try:
+            return fn(*args, **kwargs)
+        finally:
+            timing[name] = round((time.perf_counter()-t)*1000)
+    timing = {}
     observed_epoch = CLICK.input_epoch(STATE)
     if frame is None:
         before = window()
@@ -476,11 +485,12 @@ def snapshot(args=(), display=True, use_detector=True, frame=None, expected=None
         raw, b, before, frame_epoch = frame
         if frame_epoch != observed_epoch:
             raise DeskError(6, "결과 캡처 뒤 사용자 입력이 바뀌어 멈춤")
+    timing["capture"] = round((time.perf_counter()-start)*1000)
     warnings = []
     with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
         fo = pool.submit(ocr, raw, b, "elements+image" if display else "elements")
-        fa = pool.submit(native, "uia", structured=True, timeout=6)
-        fd = pool.submit(detector, raw, b) if use_detector else None
+        fa = pool.submit(timed, "uia", native, "uia", structured=True, timeout=6)
+        fd = pool.submit(timed, "detector", detector, raw, b) if use_detector else None
         try:
             texts = fo.result()
         except DeskError as e:
@@ -504,7 +514,8 @@ def snapshot(args=(), display=True, use_detector=True, frame=None, expected=None
         except Exception as e:
             det = ""
             warnings.append("검출기: " + str(e))
-    after = window()
+    timing["parallel_end"] = round((time.perf_counter()-start)*1000)
+    after = timed("verify", window)
     if signature(before) != signature(after) or (expected and CLICK.input_epoch(STATE)!=observed_epoch):
         raise DeskError(6, "화면을 읽는 중 창이 바뀌어 결과를 사용하지 않음")
     if host_window(before):
@@ -542,11 +553,14 @@ def snapshot(args=(), display=True, use_detector=True, frame=None, expected=None
         if any(w.startswith("OCR: ") for w in warnings):
             print("그림 없음: OCR 실패로 비밀값을 가릴 수 없어 그림을 내보내지 않음")
         else:
-            fuse.draw_marks(elements, str(raw), b[0], b[1], b[2], str(out),
+            timed("draw", fuse.draw_marks, elements, str(raw), b[0], b[1], b[2], str(out),
                             rows=[(r["box"], r["text"]) for r in texts],whole_lines=accelerated())
             print(out)
     for warning in warnings:
         log("읽기 상태: " + warning)
+    timing["total"] = round((time.perf_counter()-start)*1000)
+    if len(OCR_EVENTS)>event_index:
+        OCR_EVENTS[event_index]["snapshot_ms"] = timing
     return elements
 
 
