@@ -22,7 +22,7 @@ if UI:
     sys.argv.remove("--ui")
 if WIDGET:
     sys.argv.remove("--widget")
-TEMP = tempfile.TemporaryDirectory(prefix="desk-validation-")
+TEMP = tempfile.TemporaryDirectory(prefix="desk-validation-",ignore_cleanup_errors=True)
 STATE = Path(TEMP.name)
 if os.environ.get("DESK_TEST_OUTPUT"):
     STATE = Path(os.environ["DESK_TEST_OUTPUT"])
@@ -186,30 +186,38 @@ class VisibleUI(unittest.TestCase):
     def tearDownClass(cls):
         # A real user stop must remain stopped and must not trigger more desktop actions.
         if not (STATE/"stopped").exists():
+            cli("see")
             cli("-q","key","alt+f4")
         cli("end")
+        until=time.monotonic()+5
+        while "panel: on" in cli("status") and time.monotonic()<until:time.sleep(.1)
+
+    def press(self,name,code=0):
+        # A quiet action drops the element list; click-text never re-reads on its own.
+        cli("see")
+        cli("-q","click-text",name,code=code)
 
     def test_01_text_input_and_visible_result(self):
-        cli("-q","click-text","검증 입력",code=(0,5))
+        self.press("검증 입력",code=(0,5))
         cli("-q","type","한글 ABC 12345")
-        cli("-q","click-text","확인")
+        self.press("확인")
         visible=cli("read","--window")
         self.assertIn("12345",visible)
         p=subprocess.run([str(STATE/"desk-native.exe"),"uia"],env=ENV,capture_output=True,encoding="utf-8",check=True)
         self.assertIn("RESULT: 한글 ABC 12345",[e["name"] for e in json.loads(p.stdout)["elements"]])
 
     def test_02_checkbox_state(self):
-        cli("-q","click-text","검증 체크")
+        self.press("검증 체크")
         self.assertIn("[켬]",cli("see"))
 
     def test_03_ambiguous_and_missing(self):
-        cli("-q","click-text","동일",code=1)
+        self.press("동일",code=1)
         cli("find","없는문구-zxq123",code=1)
 
     def test_04_nochange_and_focus_guard(self):
         # First click gives the button focus; the second has no remaining visible change.
-        cli("-q","click-text","변화 없음",code=(0,5))
-        cli("-q","click-text","변화 없음",code=5)
+        self.press("변화 없음",code=(0,5))
+        self.press("변화 없음",code=5)
         expect=json.loads((STATE/"expect.json").read_text(encoding="utf-8"))
         expect["window"]["box"][0]+=10
         (STATE/"expect.json").write_text(json.dumps(expect),encoding="utf-8")
@@ -217,7 +225,7 @@ class VisibleUI(unittest.TestCase):
         cli("see")
 
     def test_05_modal(self):
-        cli("-q","click-text","대화상자")
+        self.press("대화상자")
         self.assertIn("모달",cli("front"))
         cli("-q","key","return")
 

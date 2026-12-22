@@ -58,6 +58,8 @@ Windows OpenSSH의 프로세스는 세션 0에서 실행되므로 로그인된 E
 
 - Windows에서 폴더를 `mode=0o700`이나 `tempfile`의 임시 폴더로 만들어 남기지 않는다. Python 3.13은 이때 소유자·관리자 전용 ACL을 걸고, 관리자 권한에서 만들면 같은 사용자의 일반 권한 프로세스가 열지 못한다. 임시 폴더에서 옮긴 파일에도 ACL이 남는다. `tests/test_windows_acl.py`로 확인한다.
 - 캡처는 GDI, 좌표는 캡처·UIA·패널·입력 모두 physical pixel/virtual desktop 기준이다.
+- 창 영역은 DWM의 보이는 테두리(`DWMWA_EXTENDED_FRAME_BOUNDS`)다. `GetWindowRect`는 보이지 않는 크기 조절 여백을 포함해 뒤 창이 함께 찍힌다. 입력 전후 비교에서는 반투명 테두리 2픽셀과 둥근 모서리도 뺀다.
+- 글자는 `KEYEVENTF_UNICODE`로 보낸다. 후크에는 `VK_PACKET`과 문자 코드가 든 스캔코드로 보인다. 이를 물리 키로 읽는 상주 프로그램이 있으면 글자가 깨지고 다른 단축키가 눌린다(2026-12-22 Gikey: 공백→D, C→F9, Gikey에서 수정). `ABC 12345`가 `ddnm,./`처럼 바뀌면 이를 의심한다.
 - UIA는 보이는 foreground 컨트롤의 이름·종류·상태만 읽는다. ValuePattern·TextPattern이나 컨트롤 동작은 호출하지 않는다.
 - `open`/`see`는 한 캡처로 OCR·UIA·검출을 병렬 실행하고 완료된 인식 표시를 한 번만 그린다. 검출기는 인증된 named pipe로 모델을 재사용한다.
 - native `step` 한 번이 이동·입력·전후 캡처를 처리한다. 입력 도중 helper 프로세스를 반복 실행하지 않는다.

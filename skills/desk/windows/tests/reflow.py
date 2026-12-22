@@ -127,7 +127,7 @@ class NativeReflow(unittest.TestCase):
                 plan=C.prepare(w.STATE,[x,y],win,box)
                 binding=w.native("click-bind",x,y,structured=True)
                 C.finalize(w.STATE,plan,raw,b,binding,binding)
-            if mode=="before":time.sleep(4.1)
+            if mode.endswith("before"):time.sleep(4.1)
             try:
                 if final:w.native("action","click",win["hwnd"],0,win["pid"],w.boxarg(b),x,y)
                 else:w.action("dclick" if mode=="double" else "click",[x,y],box,observed_box=box)
@@ -148,7 +148,9 @@ class NativeReflow(unittest.TestCase):
     def test_01_before_reflow(self):self.scenario("before",True)
     def test_02_preview_reflow(self):self.scenario("move",True)
     def test_03_same_name_same_box_replaced(self):self.scenario("replace",True)
-    def test_04_canvas_changes(self):self.scenario("paint",True)
+    def test_04_canvas_changes_before_move(self):self.scenario("paint-before",True)
+    # Repaint under the arrived pointer is hover feedback by design (AGENTS.md).
+    def test_04_canvas_hover_paint(self):self.scenario("paint",False)
     def test_05_unrelated_load(self):self.scenario("unrelated",False)
     def test_06_stable_click(self):self.scenario("stable",False)
     def test_07_double_click(self):self.scenario("double",False)
@@ -168,9 +170,9 @@ let armed=false,once=false,clicks=0,traps=0;
 window.addEventListener('mousemove',e=>{if(e.target.id!=='target')armed=true});
 target.addEventListener('click',()=>{clicks++;statusText()});
 function statusText(){document.getElementById('status').textContent='CLICKS '+clicks+' TRAP '+traps}
-target.addEventListener('mouseenter',()=>{if(!armed||once)return;once=true;setTimeout(()=>{
+target.addEventListener('mouseenter',()=>{if(!armed||once)return;once=true;{
 target.style.top='260px';const trap=document.createElement('button');trap.textContent='WEB TRAP';trap.onclick=()=>{traps++;statusText()};document.body.append(trap);
-},250)});
+}});
 </script>''',encoding="utf-8")
         proc=subprocess.Popen([str(chrome),"--user-data-dir="+str(w.STATE/"chrome-profile"),"--no-first-run","--no-default-browser-check","--force-renderer-accessibility","--app="+page.as_uri(),"--window-size=900,700","--window-position=180,120"],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
         browser=None

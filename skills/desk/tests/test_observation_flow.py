@@ -243,6 +243,18 @@ class WindowsFlow(unittest.TestCase):
             w.image_changes.assert_not_called()
             w.snapshot.assert_not_called()
 
+    def test_background_through_window_frame_is_not_a_change(self):
+        from PIL import Image
+        before, after = self.win.STATE / "before.png", self.win.STATE / "after.png"
+        box = [0, 0, 100, 80]
+        Image.new("RGB", (100, 80), "white").save(before)
+        for point, expected in [((99, 40), False), ((50, 1), False), ((5, 5), False), ((50, 40), True), ((3, 40), True)]:
+            with self.subTest(point=point):
+                image = Image.new("RGB", (100, 80), "white")
+                image.putpixel(point, (0, 0, 0))
+                image.save(after)
+                self.assertEqual(self.win.image_changes(before, after, box), (expected, expected))
+
     def test_sequence_interruption_never_replays_input(self):
         w = self.win
         for code, epoch, hwnd in [(6, "a", 1), (6, "b", 1), (6, "a", 2), (3, "a", 1)]:

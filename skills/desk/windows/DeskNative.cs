@@ -39,6 +39,7 @@ static class Native {
     [DllImport("user32.dll")] static extern bool IsWindowEnabled(IntPtr h);
     [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc f,IntPtr p);
     [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr hwnd,int attr,out int value,int size);
+    [DllImport("dwmapi.dll",EntryPoint="DwmGetWindowAttribute")] static extern int DwmGetFrame(IntPtr hwnd,int attr,out RECT value,int size);
     [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
     [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h,int cmd);
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
@@ -73,7 +74,8 @@ static class Native {
     public static string Title(IntPtr h){var s=new StringBuilder(2048);GetWindowText(h,s,s.Capacity);return s.ToString();}
     public static string Class(IntPtr h){var s=new StringBuilder(256);GetClassName(h,s,s.Capacity);return s.ToString();}
     public static uint Pid(IntPtr h){uint p;GetWindowThreadProcessId(h,out p);return p;}
-    public static int[] Bounds(IntPtr h){RECT r;GetWindowRect(h,out r);return new int[]{r.L,r.T,r.R-r.L,r.B-r.T};}
+    // GetWindowRect includes invisible resize borders, where the windows behind show through.
+    public static int[] Bounds(IntPtr h){RECT r;if(DwmGetFrame(h,9,out r,Marshal.SizeOf(typeof(RECT)))!=0||r.R<=r.L||r.B<=r.T)GetWindowRect(h,out r);return new int[]{r.L,r.T,r.R-r.L,r.B-r.T};}
     public static bool DesktopOK(){IntPtr h=OpenInputDesktop(0,false,1);if(h==IntPtr.Zero)return false;try {var s=new StringBuilder(256);int n;return GetUserObjectInformation(h,2,s,512,out n)&&s.ToString().Equals("Default",StringComparison.OrdinalIgnoreCase);}finally{CloseDesktop(h);}}
     public static void CheckStop(){if(File.Exists(F("stopped")))throw new DeskError(3,"중지됨: 사용자 새 요청 전에는 재시작하지 마세요.");if(!DesktopOK())throw new DeskError(2,"보호된 데스크톱 또는 잠금 화면: 사용자에게 넘겨 주세요.");}
     public static Dictionary<string,object> Window(){var h=GetForegroundWindow();uint p=Pid(h);string name="";try{name=Process.GetProcessById((int)p).ProcessName;}catch{}var g=new GUITHREADINFO();g.cbSize=Marshal.SizeOf(g);GetGUIThreadInfo(0,ref g);return new Dictionary<string,object>{{"hwnd",h.ToInt64()},{"pid",p},{"app",name},{"title",Title(h)},{"class",Class(h)},{"box",Bounds(h)},{"focus",g.focus.ToInt64()},{"desktop",DesktopOK()}};}

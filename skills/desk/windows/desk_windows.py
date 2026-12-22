@@ -686,6 +686,12 @@ def image_changes(before, after, region_box, ignored_box=None):
         if left.size != right.size:
             return True, True
         diff = ImageChops.difference(left.convert("RGB"), right.convert("RGB"))
+    # The translucent border line and rounded corners show whatever moves behind the window.
+    ImageDraw.Draw(diff).rectangle((0, 0, diff.width-1, diff.height-1), outline=0, width=2)
+    c = 12
+    for x in (0, diff.width-c):
+        for y in (0, diff.height-c):
+            diff.paste(0, (x, y, x+c, y+c))
     changed = diff.getbbox() is not None
     if changed and ignored_box:
         box = intersection(region_box, ignored_box)
