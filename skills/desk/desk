@@ -796,7 +796,7 @@ see_notes() {
 }
 
 scan_focus() {  # scan_focus LABEL < element lines
-    { printf '%s\tframe\t\n' "$(cat "$STATE/see-region" 2>/dev/null)"; el_focus; } | focus scan "$1" 3
+    { printf '%s\tframe\t\n' "$(cat "$STATE/see-region" 2>/dev/null)"; el_focus; } | focus scan "$1"
 }
 
 fmt_elements() { awk -F'\t' '{printf "  %s\t%s\t%s\t%s\t[%s]\n", $1, $2, $3, $4, $5}'; }

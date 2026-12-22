@@ -828,8 +828,8 @@ func grid(_ input: String, _ output: String, originX: Double, originY: Double, p
 
 // `desk` writes $STATE/focus ("mode<TAB>label<TAB>seconds", then "x,y,w,h<TAB>kind<TAB>text" lines in
 // screen points, top-left origin) and this draws it over the screen, letting clicks through:
-//   scan    what a look read, box by box from the top (A = blue: the app's own controls, O = yellow:
-//           text, D = pink: found by the detector only), under a sweeping line; kind "frame" = the window
+//   scan    what a look read, all at once and translucent (A = blue: the app's own controls, O = yellow:
+//           text, D = pink: found by the detector only); kind "frame" = the window
 //   target  the focus frame sliding to what is about to be pressed (kind "target"), the other
 //           candidates dashed (kind "cand")
 //   region  the area looked at closely;  found  rings on found text (kind "point");  miss / note  a label
@@ -839,7 +839,6 @@ struct FocusItem {
     var rect: CGRect
     var kind: String
     var text: String
-    var delay: Double = 0
 }
 
 func easeInOut(_ t: Double) -> Double {
@@ -858,15 +857,15 @@ final class FocusView: NSView {
     var start = Date()
     var hold: Double = 2.5
     let fade: Double = 0.35
-    let sweep: Double = 0.7
     let slide: Double = 0.28
 
     var elapsed: Double { Date().timeIntervalSince(start) }
-    var done: Bool { mode.isEmpty || elapsed > hold + fade }
+    var done: Bool { mode.isEmpty || elapsed > (mode == "scan" ? hold : hold + fade) }
 
-    func alpha(appearAt delay: Double = 0) -> CGFloat {
+    func alpha() -> CGFloat {
+        if mode == "scan" { return FocusView.style.number("scanOpacityPercent") / 100 }
         let t = elapsed
-        let fadeIn = min(max((t - delay) / 0.12, 0), 1)
+        let fadeIn = min(max(t / 0.12, 0), 1)
         let fadeOut = min(max((hold + fade - t) / fade, 0), 1)
         return CGFloat(fadeIn * fadeOut)
     }
@@ -877,37 +876,20 @@ final class FocusView: NSView {
     static let pink = style.color("scanDetection")
     static let accent = style.color("target")
     static let red = style.color("miss")
-    static let cyan = style.color("scanLine")
+    static let cyan = style.color("region")
 
     override func draw(_ dirtyRect: NSRect) {
         guard !done else { return }
         let a = alpha()
         switch mode {
         case "scan":
-            if let f = frameRect, elapsed < sweep + 0.25 {  // the reading line
-                let y = f.minY + f.height * easeInOut(elapsed / sweep)
-                let line = NSRect(x: f.minX, y: y - 1, width: f.width, height: 2)
-                FocusView.cyan.withAlphaComponent(0.7 * CGFloat(min(1, (sweep + 0.25 - elapsed) / 0.25))).setFill()
-                line.fill()
-            }
             for item in items where item.kind != "frame" {
-                let ia = alpha(appearAt: item.delay)
-                if ia <= 0 { continue }
                 let r = item.rect.insetBy(dx: -2, dy: -2)
                 let path = NSBezierPath(roundedRect: r, xRadius: 4, yRadius: 4)
-                switch item.kind {
-                case "O":
-                    FocusView.yellow.withAlphaComponent(0.22 * ia).setFill()
-                    path.fill()
-                case "A":
-                    FocusView.blue.withAlphaComponent(0.8 * ia).setStroke()
-                    path.lineWidth = 1.5
-                    path.stroke()
-                default:
-                    FocusView.pink.withAlphaComponent(0.75 * ia).setStroke()
-                    path.lineWidth = 1.5
-                    path.stroke()
-                }
+                let color = item.kind == "O" ? FocusView.yellow : item.kind == "A" ? FocusView.blue : FocusView.pink
+                color.withAlphaComponent(a).setStroke()
+                path.lineWidth = 1.5
+                path.stroke()
             }
             if let f = frameRect, !label.isEmpty { pill(label, near: CGRect(x: f.midX - 1, y: f.minY + 8, width: 2, height: 0), color: FocusView.blue, alpha: a, below: true) }
         case "target":
@@ -1080,12 +1062,6 @@ final class FocusLayer {
             items.append(FocusItem(rect: CGRect(x: n[0], y: n[1], width: n[2], height: n[3]),
                 kind: f.count > 1 ? f[1] : "", text: f.count > 2 ? f[2] : ""))
         }
-        // Text is read from the top down: each box appears as the sweeping line passes it.
-        let shown = items.filter { $0.kind != "frame" }
-        let top = shown.map(\.rect.minY).min() ?? 0, bottom = shown.map(\.rect.maxY).max() ?? 1
-        for i in items.indices {
-            items[i].delay = view.sweep * (items[i].rect.minY - top) / max(bottom - top, 1)
-        }
         let mode = head[0]
         let primary = NSScreen.screens.first!
         var screen = primary
@@ -1114,6 +1090,7 @@ final class FocusLayer {
         view.mode = mode
         view.label = head.count > 1 ? head[1] : ""
         view.hold = head.count > 2 ? (Double(head[2]) ?? 2.5) : 2.5
+        if mode == "scan" { view.hold = Double(FocusView.style.number("scanMilliseconds")) / 1000 }
         view.items = items
         view.frameRect = items.first(where: { $0.kind == "frame" })?.rect
         view.start = Date()
@@ -1134,7 +1111,7 @@ final class FocusLayer {
 
     func frame() {
         if hidingRequested() || view.done { drop(); return }
-        view.needsDisplay = true
+        if view.mode != "scan" { view.needsDisplay = true }
     }
 
     // Off the screen at once; the mark that keeps captures waiting goes a frame later, once the

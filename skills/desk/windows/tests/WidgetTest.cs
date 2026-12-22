@@ -19,7 +19,7 @@ class WidgetTest {
         panel.Shown+=delegate{
             var state=new Native.ScanState(){mode="scan",label="화면 인식 · 3개 요소",hwnd=Native.GetForegroundWindow().ToInt64(),frame=new[]{300,300,500,300},items=new List<Native.ScanItem>{new Native.ScanItem(){box=new double[]{330,350,100,30},kind="A"},new Native.ScanItem(){box=new double[]{450,420,100,30},kind="O"},new Native.ScanItem(){box=new double[]{570,480,100,30},kind="D"}}};
             scan=new Native.FocusOverlay(style,state);scan.Show();
-            var timer=new System.Windows.Forms.Timer(){Interval=1000};timer.Tick+=delegate{
+            var timer=new System.Windows.Forms.Timer(){Interval=300};timer.Tick+=delegate{
                 timer.Stop();try{
                     Assert(!File.Exists(Path.Combine(Native.State,"stopped")),"사용자가 중지함");
                     var area=Screen.PrimaryScreen.WorkingArea;float scale=GetDpiForSystem()/96f;
@@ -28,6 +28,7 @@ class WidgetTest {
                     Assert(panel.Controls[0].Text=="중지(ESC)","한 줄 라벨 불일치");
                     Assert(Native.PointVisible(panel.Handle,panel.Left+30,panel.Top+30),"인식 표시가 아래 위젯의 클릭을 가로챔");
                     using(var bitmap=new Bitmap(Path.Combine(Native.State,"widget-preview.png"))){Color c=bitmap.GetPixel(bitmap.Width/2,1);Assert(Math.Abs(c.R-219)<15&&Math.Abs(c.G-43)<15&&Math.Abs(c.B-43)<15,"빨간 테두리 불일치");}
+                    Assert(Math.Abs(scan.Opacity-style.N("scanOpacityPercent")/100.0)<.01,"인식 표시 투명도 불일치");
                     using(var image=new Bitmap(scan.Width,scan.Height)){scan.DrawToBitmap(image,new Rectangle(0,0,image.Width,image.Height));image.Save(Path.Combine(Native.State,"scan-preview.png"));foreach(string key in new[]{"scanControl","scanText","scanDetection"}){var color=style.C(key);int count=0;for(int x=300;x<720;x++)for(int y=330;y<540;y++){var c=image.GetPixel(x-scan.Left,y-scan.Top);if(c.R==color.R&&c.G==color.G&&c.B==color.B)count++;}Assert(count>30,"인식 사각형 색상 누락: "+key);}}
                     Native.Write("focus-hidden","1");var hidden=Stopwatch.StartNew();while(!File.Exists(Path.Combine(Native.State,"focus-hidden-ack"))&&hidden.ElapsedMilliseconds<500){Application.DoEvents();System.Threading.Thread.Sleep(5);}Assert(File.Exists(Path.Combine(Native.State,"focus-hidden-ack")),"캡처 숨김 확인 누락");Assert(scan.IsDisposed,"인식 표시가 캡처 전에 닫히지 않음");File.Delete(Path.Combine(Native.State,"focus-hidden"));
                     Assert(!panel.HandleKey(27,0x100,0x4445534B),"desk가 보낸 ESC를 사용자 중지로 오인");

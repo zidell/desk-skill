@@ -44,7 +44,9 @@ class Marks(QtWidgets.QWidget):
 
     def scan(self,elements,region):
         self.elements=elements;self.region=region;self.target=None;self.ripple=None;self.started=time.monotonic()
-        self.setGeometry(*map(round,region));self.show();self.timer.start(16);self.update()
+        self.setGeometry(*map(round,region));self.show();self.update()
+        # Drawn once, then removed: a full screen is not repainted meanwhile.
+        self.timer.start(self.style["scanMilliseconds"])
 
     def mark_target(self,box,region):
         self.elements=[];self.target=box;self.ripple=None;self.region=region
@@ -58,11 +60,13 @@ class Marks(QtWidgets.QWidget):
     def alive(self):
         if self.target:return True
         if self.ripple:return time.monotonic()-self.ripple_started<self.style["clickRippleMilliseconds"]/1000
-        return bool(self.elements) and time.monotonic()-self.started<sum(self.style[k] for k in ("scanSweepMilliseconds","scanHoldMilliseconds","scanFadeMilliseconds"))/1000
+        return bool(self.elements) and time.monotonic()-self.started<self.style["scanMilliseconds"]/1000
 
     def animate(self):
         if self.hidden_for_capture:return
-        if self.alive():self.update()
+        if self.alive():
+            self.timer.setInterval(16)
+            self.update()
         else:self.hide()
 
     def paintEvent(self,event):
@@ -72,18 +76,11 @@ class Marks(QtWidgets.QWidget):
         def rect(box,color,width=2):
             p.setPen(QtGui.QPen(QtGui.QColor(color),width));p.setBrush(QtCore.Qt.BrushStyle.NoBrush)
             x,y,w,h=box;p.drawRect(QtCore.QRectF(x-ox,y-oy,w,h))
-        elapsed=time.monotonic()-self.started
-        sweep=self.style["scanSweepMilliseconds"]/1000
-        line=min(1,elapsed/sweep)*self.height()
-        hold=(self.style["scanSweepMilliseconds"]+self.style["scanHoldMilliseconds"])/1000
-        if elapsed>hold:p.setOpacity(max(0,1-(elapsed-hold)/(self.style["scanFadeMilliseconds"]/1000)))
+        p.setOpacity(self.style["scanOpacityPercent"]/100)
         for index,e in enumerate(self.elements,1):
-            if e["box"][1]-oy>line:continue
             color=self.style["scanControl"] if "A" in e["src"] else self.style["scanDetection"] if "D" in e["src"] else self.style["scanText"]
             rect(e["box"],color)
             p.drawText(QtCore.QPointF(e["box"][0]-ox,max(12,e["box"][1]-oy-2)),str(index))
-        if self.elements and elapsed<sweep:
-            p.setPen(QtGui.QPen(QtGui.QColor(self.style["scanLine"]),2));p.drawLine(QtCore.QPointF(0,line),QtCore.QPointF(self.width(),line))
         p.setOpacity(1)
         if self.target:rect(self.target,self.style["target"],3)
         if self.ripple:
