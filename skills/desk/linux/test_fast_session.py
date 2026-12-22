@@ -198,6 +198,42 @@ class StreamTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError,"새 화면"):w.read_frame(.02)
 
 
+class SettledFrameTests(unittest.TestCase):
+    def setUp(self):
+        self.s=object.__new__(desk.Session)
+        self.window={"id":"42"}
+        self.s.captured_view=self.view("white")
+
+    @staticmethod
+    def view(color):return (["42"],(0,0,1,1),Image.new("RGB",(20,20),color))
+
+    def frames(self,*colors):
+        colors=iter(colors)
+        def result_frame(window,check):
+            color=next(colors)
+            self.s.captured_view=self.view(color)
+            return color,[0,0,20,20],window
+        self.s.result_frame=Mock(side_effect=result_frame)
+
+    def test_partly_painted_page_is_never_the_result(self):
+        self.frames("gray","black","black","red")
+        frame=self.s.settled(("white",[0,0,20,20],self.window),Mock())
+        self.assertEqual(frame[0],"black")
+        self.assertEqual(self.s.result_frame.call_count,3)
+
+    def test_moving_page_ends_at_the_limit_with_its_last_frame(self):
+        colors=[(i%256,0,0) for i in range(0,100000,9)]
+        self.frames(*colors)
+        frame=self.s.settled(("white",[0,0,20,20],self.window),Mock(),limit=.05)
+        self.assertEqual(frame[0],self.s.captured_view[2].getpixel((0,0)))
+
+    def test_changed_window_or_stop_is_not_hidden(self):
+        self.s.result_frame=Mock(side_effect=desk.DeskError(3,"stop"))
+        with self.assertRaises(desk.DeskError) as err:
+            self.s.settled(("white",[0,0,20,20],self.window),Mock())
+        self.assertEqual(err.exception.code,3)
+
+
 class BandsTests(unittest.TestCase):
     def test_no_gaps_and_partial_changes(self):
         im=Image.new("RGB",(100,800),"white")

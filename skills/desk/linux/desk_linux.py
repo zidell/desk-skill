@@ -726,7 +726,7 @@ class Session:
         try:
             # Let the page transition paint before sampling the final result.
             if not self.quiet:self.pump(.5)
-            result=self.after(window)
+            result=self.after(window,settle=0)
         finally:self.popup_pending=False
         if mode!="right" and not self.expected.get("popups"):
             self.marks.clicked(x,y,self.backend.region);self.place_marks()
@@ -737,8 +737,24 @@ class Session:
                     raise DeskError(5,"클릭 뒤 화면 변화 없음. 결과를 확인하세요.\n"+result)
         return result
 
-    def after(self,window,refresh_focus=True):
+    def settled(self,frame,check,limit=1.2):
+        """Return the first streamed frame that equals the one before it.
+
+        PipeWire delivers a frame before a page finishes painting; Spectacle's
+        start-up used to hide that. A page that never rests keeps its last frame.
+        """
+        deadline=time.monotonic()+limit
+        while time.monotonic()<deadline:
+            prior=self.captured_view
+            frame=self.result_frame(frame[2],check)
+            if (prior and self.captured_view and prior[:2]==self.captured_view[:2]
+                    and CLICK.matching_pixels(prior[2],self.captured_view[2])):break
+        return frame
+
+    def after(self,window,refresh_focus=True,settle=.3):
         CLICK.invalidate(STATE);self.observation=None
+        streaming=getattr(self.backend,"stream",False) is True
+        if streaming and not self.quiet:self.pump(settle)
         current=self.current()
         if current["epoch"]!=window["epoch"]:raise DeskError(6,"입력 도중 사용자가 개입했습니다. 다시 화면을 확인하세요")
         self.expected=current
@@ -753,7 +769,9 @@ class Session:
             if self.keywindow(fresh)!=self.keywindow(current) or fresh["epoch"]!=current["epoch"]:
                 raise DeskError(6,"결과 화면을 읽는 중 창·사용자 입력이 바뀌었습니다")
             return fresh
-        return self.observe(frame=self.result_frame(current,checked_window))
+        frame=self.result_frame(current,checked_window)
+        if streaming:frame=self.settled(frame,checked_window)
+        return self.observe(frame=frame)
 
     def key(self,combo,window=None,repeat=1):
         self.idle()
