@@ -9,7 +9,7 @@ macOS Bash/Swift와 Windows Python/C# 실행 경로는 Linux 백엔드에 의존
 
 | 환경 | 화면 | 실제 입력·안전 검사 | 패널 |
 |---|---|---|---|
-| KDE Wayland | KDE Spectacle의 보이는 현재 모니터 캡처 | 세션 동안만 로드되는 KWin 어댑터 | LayerShellQt, 키보드 포커스 없음 |
+| KDE Wayland | 승인한 모니터는 PipeWire 화면 공유, 그 밖에는 KDE Spectacle로 현재 모니터 캡처 | 세션 동안만 로드되는 KWin 어댑터 | LayerShellQt, 키보드 포커스 없음 |
 | X11 | 보이는 루트 화면 | XTest + XI2 물리 입력 감지 + EWMH 창 검사 | Qt 도구 창 |
 | GNOME·그 밖의 Wayland | 아직 통합 지원하지 않음 | 안전 어댑터가 없으면 입력 거부 | 미지원 |
 
@@ -149,7 +149,7 @@ macOS 같은 앱별 권한 승인은 없다. `desk doctor`가 필요한 패키�
 
 - `accessibility bus: disabled`면 앱이 AT-SPI로 컨트롤 정보를 내보내지 않는다. 데스크톱 설정에서 보조 기술(접근성)을 켜거나
   `gsettings set org.gnome.desktop.interface toolkit-accessibility true` 후 다시 로그인한다. 꺼져 있어도 OCR과 화면 픽셀로 동작한다.
-- KDE Wayland 캡처는 KDE가 이미 승인한 Spectacle을 쓰므로 별도 승인 창이 없다. `desk begin --stream` 또는 `DESK_CAPTURE=portal`일 때만 OS 공유 창에서 모니터를 승인한다.
+- KDE Wayland 캡처는 KDE가 이미 승인한 Spectacle을 쓰므로 별도 승인 창이 없다. 더 빠른 화면 공유는 `desk begin --stream`으로 모니터마다 한 번 승인하면 다음 `begin`부터 기본으로 쓴다.
 - 빠진 OS 패키지는 사용자가 배포판 패키지 관리자로 설치한다. desk는 sudo를 실행하지 않는다.
 
 ## KDE Wayland
@@ -182,13 +182,15 @@ Python 세션의 heartbeat가 3초 동안 끊기면 KWin 어댑터가 중지하�
 기본 캡처 범위는 커서가 있는 모니터다. `DESK_SCREEN`으로 모니터 이름을 제한하면 커서도
 그 모니터에 있어야 한다. 화면 밖 좌표는 입력을 거부한다.
 
-### 선택형 실시간 캡처
+### 실시간 캡처
+
+기본 동작(사용자 확정, 2026-12-22): 연결된 모니터가 하나이고 그 모니터의 공유를 승인한 적이 있으면 `desk begin`이 PipeWire 스트림을 쓴다. 승인한 적이 없으면 Spectacle을 쓰고 승인 창을 띄우지 않는다. 모니터가 여러 개거나 `DESK_SCREEN`을 지정하면 Spectacle을 쓴다. 저장된 승인이 5초 안에 복원되지 않거나 다른 화면이 오면 요청을 닫고 승인 기록을 지운 뒤 Spectacle로 시작하며 경고한다. 그 밖의 시작 오류는 승인 기록을 남기고 Spectacle로 시작한다. `DESK_CAPTURE=native`는 Spectacle로 고정한다. `--stream`과 `DESK_CAPTURE=portal`은 승인 창을 띄울 수 있고 실패하면 끝낸다. 세션 도중 공유가 끊기면 이전 화면을 쓰지 않고 오류를 낸다.
 
 `desk begin --stream '작업명'`은 세션 동안 ScreenCast/PipeWire 스트림 하나를 연다. 기존 환경 변수 `DESK_CAPTURE=portal`도 지원한다. KDE의 공유 창에서 사용자가 모니터 하나를 승인한다. 복원 토큰은 로컬 상태에만 둔다. 공유가 거절되면 해당 요청을 끝낸다. GStreamer의 pipewiresrc·videoconvert·appsink와 Python GstVideo 바인딩이 필요하다.
 
 GStreamer는 최신 버퍼 하나만 유지한다. 명령이 화면을 요청할 때 패널을 숨기기 전 대기 중인 버퍼를 버리고 새 버퍼만 Python 이미지로 변환한다. 첫 프레임은 최대 12초, 이후 캡처는 최대 1초를 기다린다. 프레임이 없거나 스트림이 닫히면 이전 화면을 반환하지 않는다. 중지·종료 때 스트림을 닫는다. 승인된 영상은 이 컴퓨터에서 처리한다. 모델에는 기존처럼 마스킹한 명령 결과만 제공한다.
 
-공유 승인은 처음 한 번이다. 복원 토큰이 `~/.cache/desk/portal-restore-token`에 저장된 뒤 새 세션 네 번이 승인 창 없이 시작됐다(2026-12-22, 첫 재시작 2.1초). 권한 취소·모니터 변경·상태 폴더 삭제 뒤에는 다시 물을 수 있다.
+공유 승인은 처음 한 번이다. 모니터 이름·모델·일련번호·크기로 구분한 복원 토큰이 `~/.cache/desk/portal-restore-token-*`에 저장된 뒤 새 세션 네 번이 승인 창 없이 시작됐다(2026-12-22, 첫 재시작 2.1초). 권한 취소·모니터 변경·상태 폴더 삭제 뒤에는 다시 물을 수 있다.
 
 입력 결과는 화면이 멈춘 뒤 읽는다. 스트림은 페이지를 다 그리기 전 프레임도 주므로 키·입력·스크롤 뒤 0.3초(클릭은 기존 0.5초)를 기다리고, 연속 두 프레임이 공통 픽셀 허용치 안에서 같을 때까지 최대 1.2초 다시 찍는다. 계속 움직이는 화면은 마지막 프레임을 쓴다. 0.21.0에서 뒤로 이동한 직후 덜 그려진 목록을 결과로 반환해 다음 클릭이 코드 6으로 멈춘 사례를 고친 것이다. 안정 여부가 페이지 로딩 완료를 뜻하지는 않는다.
 

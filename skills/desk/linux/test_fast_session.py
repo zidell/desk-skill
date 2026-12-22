@@ -10,7 +10,8 @@ from unittest.mock import Mock,call,patch
 from PIL import Image
 import desk_linux as desk
 import ocr_bands
-from wayland import Wayland
+from wayland import ShareNotApproved,Wayland
+import wayland
 
 
 class ActiveWindowTests(unittest.TestCase):
@@ -196,6 +197,53 @@ class StreamTests(unittest.TestCase):
         w.pipeline=Mock()
         w.pipeline.get_bus.return_value.pop_filtered.return_value=None
         with self.assertRaisesRegex(RuntimeError,"새 화면"):w.read_frame(.02)
+
+
+class DefaultCaptureTests(unittest.TestCase):
+    def setUp(self):
+        folder=tempfile.TemporaryDirectory();self.addCleanup(folder.cleanup)
+        w=self.w=object.__new__(Wayland)
+        w.state=Path(folder.name);w.token=w.state/"portal-restore-token-x";w.token.touch()
+        w.auto=w.stream=True;w.notice=""
+        w.prepare_guard=Mock();w.close_stream=Mock();w.capture=Mock();w.start_stream=Mock()
+        w.app_screen=lambda:[0,0,100,100];w.region=[0,0,100,100]
+        screen=Mock();g=screen.geometry.return_value
+        g.x.return_value=g.y.return_value=0;g.width.return_value=g.height.return_value=100
+        p=patch("PyQt6.QtGui.QGuiApplication.primaryScreen",return_value=screen);p.start();self.addCleanup(p.stop)
+
+    def test_approved_share_is_used(self):
+        self.w.start()
+        self.assertTrue(self.w.stream);self.assertEqual(self.w.notice,"")
+        self.w.capture.assert_not_called()
+
+    def test_revoked_share_falls_back_and_is_forgotten(self):
+        self.w.start_stream.side_effect=ShareNotApproved("timeout")
+        self.w.start()
+        self.assertFalse(self.w.stream);self.assertFalse(self.w.token.exists())
+        self.assertIn("--stream",self.w.notice)
+        self.w.close_stream.assert_called_once();self.w.capture.assert_called_once()
+
+    def test_other_monitor_is_never_used(self):
+        self.w.region=[0,0,50,50]
+        self.w.start()
+        self.assertFalse(self.w.stream);self.assertFalse(self.w.token.exists())
+
+    def test_temporary_failure_keeps_approval(self):
+        self.w.start_stream.side_effect=OSError("pipewire")
+        self.w.start()
+        self.assertFalse(self.w.stream);self.assertTrue(self.w.token.exists())
+
+    def test_stop_and_explicit_stream_do_not_fall_back(self):
+        self.w.start_stream.side_effect=ShareNotApproved("cancel")
+        (self.w.state/"stopped").touch()
+        with self.assertRaises(RuntimeError):self.w.start()
+        (self.w.state/"stopped").unlink();self.w.auto=False
+        with self.assertRaises(RuntimeError):self.w.start()
+        self.w.capture.assert_not_called();self.assertTrue(self.w.token.exists())
+
+    def test_several_monitors_have_no_default_share(self):
+        with patch("PyQt6.QtGui.QGuiApplication.screens",return_value=[Mock(),Mock()]):
+            self.assertIsNone(wayland.share_token(self.w.state))
 
 
 class SettledFrameTests(unittest.TestCase):

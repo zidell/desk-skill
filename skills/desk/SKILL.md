@@ -181,7 +181,7 @@ OS를 자동 선택하는 하나의 스킬이다. 에이전트가 판단하고, 
 
 `see`는 동일 캡처를 OCR·아이콘 검출에 주고 보이는 접근성 컨트롤과 공통 fusion으로 합친다.
 Windows는 Windows OCR·UIA·NVIDIA CUDA/CPU, Mac은 Vision·Accessibility·MPS/CPU를 쓴다.
-KDE Wayland에서 실시간 화면 공유를 요청받으면 `desk begin --stream '작업명'`을 쓴다. 사용자가 직접 공유할 모니터를 선택한다. [Linux 문서](docs/linux.md)의 병렬 OCR은 인식 결과가 달라질 수 있어 공개 화면 실험에만 사용한다.
+KDE Wayland는 사용자가 공유를 승인한 모니터에서 `desk begin`만으로 빠른 화면 공유를 쓴다. 승인한 적이 없거나 `begin`이 재승인 경고를 내면 사용자에게 알리고, 원할 때만 `desk begin --stream '작업명'`으로 승인 창을 띄운다(모니터마다 한 번). [Linux 문서](docs/linux.md)의 병렬 OCR은 인식 결과가 달라질 수 있어 공개 화면 실험에만 사용한다.
 Linux는 활성 창의 AT-SPI와 한국어·영어 OCR을 결합한다. `desk setup --openvino`로 선택 설치한 기기는 PP-OCRv5를 우선 사용하며 실패·빈 결과는 Tesseract로 재확인한다. 그림에서 민감한 값이 감지된 줄 전체가 가려진다. OCR 누락 가능성은 남는다. 로컬 검출기·비전 모델의 지원 상태는 Linux 문서를 따른다.
 
 **비밀값 가리기(사용자 확정, 2026-10-28):** 화면 인식은 로컬에서 끝나지만, 출력 글자와 에이전트가 여는 그림은

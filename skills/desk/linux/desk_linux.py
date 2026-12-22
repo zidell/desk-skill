@@ -138,7 +138,11 @@ def doctor():
         include=Path("/usr/include/LayerShellQt/window.h")
         cached=Path.home()/".cache/desk/headers/usr/include/LayerShellQt/window.h"
         lines.append("LayerShellQt headers: "+("installed" if include.exists() or cached.exists() else "missing"))
-        lines.append("capture: KDE Spectacle" if os.environ.get("DESK_CAPTURE","native")=="native" else "capture: portal (approval required)")
+        approved=any(STATE.glob("portal-restore-token-*"))
+        lines.append("capture: "+{"native":"KDE Spectacle (DESK_CAPTURE=native)","portal":"PipeWire (approval required)"}.get(
+            os.environ.get("DESK_CAPTURE","auto"),
+            "PipeWire on approved monitors, otherwise KDE Spectacle" if approved
+            else "KDE Spectacle (더 빠른 화면 공유 → desk begin --stream 으로 모니터마다 한 번 승인)"))
     sys.path.insert(0,str(Path(__file__).resolve().parent))
     from setup_linux import install_status
     lines.extend(install_status())
@@ -316,7 +320,7 @@ class Session:
             self.active=True;self.last_epoch=self.backend.snapshot()["epoch"];self.last_activity=0
             self.show_message("제어 시작 · "+label)
             mode=" · PipeWire" if getattr(self.backend,"stream",False) else ""
-            return "제어 시작: "+self.backend.name+mode+" · 하단 중지 버튼 / 물리 ESC 한 번"
+            return "제어 시작: "+self.backend.name+mode+" · 하단 중지 버튼 / 물리 ESC 한 번"+("\n경고: "+self.backend.notice if getattr(self.backend,"notice","") else "")
         except BaseException:
             self.active=False
             try:self.backend.close()
@@ -1489,7 +1493,7 @@ desk redact-init | redact-check 개인 마스킹 규칙 복사 / 검사
 desk tunnel SERVER /PROJECT : SSH 중계로 개발 서버에 접속 (옵션: desk tunnel --help)
 desk windows | open --id 창ID | open 앱.desktop|URL|파일 | handoff '안내' [초] | wait 초 | log [N]
 desk -q 명령 … : 중간 입력 뒤 결과 캡처 생략. 다음 좌표 클릭 전 새 see/shot 필요.
-Linux: KDE Wayland / X11 자동 선택. KDE 기본 캡처는 Spectacle, --stream은 화면 공유 승인 후 PipeWire 사용.
+Linux: KDE Wayland / X11 자동 선택. --stream으로 한 번 승인한 모니터는 다음부터 PipeWire, 그 밖에는 Spectacle로 캡처. DESK_CAPTURE=native로 Spectacle 고정.
 종료 코드: 1=없음·모호함·거부, 2=환경·인자 오류, 3=사용자 중지, 5=클릭 뒤 변화 없음, 6=오래된 화면·대상 변경.
 """
 

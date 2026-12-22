@@ -11,6 +11,24 @@ import time
 import uuid
 
 
+class ShareNotApproved(RuntimeError):
+    """The portal asked the user (or was refused) instead of restoring a share."""
+
+
+def share_token(state):
+    """Restore-token path for the only connected monitor, or None with several.
+
+    A share covers one monitor, so each monitor keeps its own approval.
+    """
+    from PyQt6.QtGui import QGuiApplication
+    import hashlib
+    screens=QGuiApplication.screens()
+    if len(screens)!=1:return None
+    s=screens[0];g=s.geometry()
+    identity="|".join(map(str,(s.name(),s.model(),s.serialNumber(),g.width(),g.height())))
+    return Path(state)/("portal-restore-token-"+hashlib.sha256(identity.encode()).hexdigest()[:16])
+
+
 class Wayland:
     name = "wayland-kde"
 
@@ -28,7 +46,14 @@ class Wayland:
         self.state, self.pump = Path(state), pump
         self.session = None
         self.pipeline = None
-        self.stream = stream or os.environ.get("DESK_CAPTURE","native")=="portal"
+        choice=os.environ.get("DESK_CAPTURE","auto")
+        self.token=share_token(state)
+        self.stream=stream or choice=="portal"
+        # Default to the live stream only where the user already approved it.
+        self.auto=(not self.stream and choice=="auto" and not os.environ.get("DESK_SCREEN")
+                   and self.token is not None and self.token.exists())
+        if self.auto:self.stream=True
+        self.notice=""
         self.sink = None
         self.script_name = "desk-guard-" + str(os.getpid())
         self.guard = None
@@ -102,24 +127,38 @@ class Wayland:
         portal = dbus.Interface(self.bus.get_object("org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop"), interface)
         getattr(portal, method)(*args[:-1], dbus.Dictionary(options, signature="sv"))
         try:
-            deadline = time.monotonic() + 600
+            # Restoring needs no user. Never leave an unrequested dialog waiting.
+            deadline = time.monotonic() + (5 if self.auto else 600)
             while not response:
                 if time.monotonic() > deadline or (self.state/"stopped").exists():
                     try:
                         dbus.Interface(self.bus.get_object("org.freedesktop.portal.Desktop", path), "org.freedesktop.portal.Request").Close()
                     except dbus.DBusException:
                         pass
-                    raise RuntimeError("화면 공유 승인 대기 시간 초과")
+                    raise ShareNotApproved("화면 공유 승인 대기 시간 초과")
                 self.pump(.02)
             code, result = response[0]
             if code:
-                raise RuntimeError("화면 공유가 취소되었거나 포털이 거부했습니다 (응답 " + str(code) + ")")
+                raise ShareNotApproved("화면 공유가 취소되었거나 포털이 거부했습니다 (응답 " + str(code) + ")")
             return result
         finally:
             match.remove()
 
     def start(self):
         self.prepare_guard()
+        if self.stream:
+            if not self.auto:return self.start_stream()
+            try:
+                self.start_stream()
+                rect=self.app_screen()
+                if any(abs(a-b)>2 for a,b in zip(self.region,rect)):raise ShareNotApproved("승인한 화면이 현재 모니터와 다릅니다")
+                return
+            except Exception as error:
+                self.close_stream()
+                if (self.state/"stopped").exists():raise
+                if isinstance(error,ShareNotApproved):self.token.unlink(missing_ok=True)
+                self.stream=False
+                self.notice="화면 공유를 시작하지 못해 기본 캡처를 씁니다. 다시 승인하려면 desk begin --stream ("+str(error)+")"
         if not self.stream:
             from PyQt6.QtGui import QGuiApplication
             screens=QGuiApplication.screens()
@@ -129,14 +168,21 @@ class Wayland:
             rect=screen.geometry();self.region=[rect.x(),rect.y(),rect.width(),rect.height()]
             (self.state/"capture-current.png").unlink(missing_ok=True)  # Written by 0.20 and older.
             self.capture()  # Prove screenshot authorization before enabling input.
-            return
+
+    @staticmethod
+    def app_screen():
+        from PyQt6.QtGui import QGuiApplication
+        rect=QGuiApplication.primaryScreen().geometry()
+        return [rect.x(),rect.y(),rect.width(),rect.height()]
+
+    def start_stream(self):
         dbus = self.dbus
         iface = "org.freedesktop.portal.ScreenCast"
         result = self.request(iface, "CreateSession", {"session_handle_token": "desk" + uuid.uuid4().hex})
         self.session = result["session_handle"]
         options = {"types": dbus.UInt32(1), "multiple": False, "cursor_mode": dbus.UInt32(1), "persist_mode": dbus.UInt32(2)}
-        tokenfile = self.state / "portal-restore-token"
-        if tokenfile.exists():
+        tokenfile = self.token
+        if tokenfile and tokenfile.exists():
             options["restore_token"] = tokenfile.read_text().strip()
         self.request(iface, "SelectSources", self.session, options)
         result = self.request(iface, "Start", self.session, "", {})
@@ -149,7 +195,7 @@ class Wayland:
         if position is None or size is None:
             raise RuntimeError("포털이 논리 화면 위치·크기를 제공하지 않아 좌표를 검증할 수 없습니다")
         self.region = [int(v) for v in (*position, *size)]
-        if "restore_token" in result:
+        if tokenfile and "restore_token" in result:
             tokenfile.write_text(str(result["restore_token"])); tokenfile.chmod(0o600)
         portal = dbus.Interface(self.bus.get_object("org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop"), iface)
         self.pipe_fd = portal.OpenPipeWireRemote(self.session, dbus.Dictionary({}, signature="sv")).take()
