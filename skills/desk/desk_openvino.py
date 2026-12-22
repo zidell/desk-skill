@@ -75,6 +75,77 @@ def validate_rows(rows):
             raise ValueError("OCR 좌표 오류")
 
 
+class LineRecognizer:
+    """Recognize each line on its own, in parallel, and reuse exact repeats.
+
+    The stock recognizer pads six lines to the widest one, so one edited line
+    changes the model input of its neighbours. A fixed width per line makes the
+    text depend only on that line's pixels: independent of order and reusable.
+    """
+    MIN_WIDTH=320  # The model's nominal width. Tighter padding altered short labels.
+    STEP=32
+    LIMIT=2048
+
+    def __init__(self,stock):
+        from collections import OrderedDict
+        import openvino
+        self.decode=stock.postprocess_op
+        model=openvino.Core().compile_model(stock.session.model,"CPU",
+            {"PERFORMANCE_HINT":"THROUGHPUT","INFERENCE_PRECISION_HINT":"f32"})
+        self.queue=openvino.AsyncInferQueue(model)
+        self.queue.set_callback(self.done)
+        self.entries=OrderedDict()
+        self.hits=self.total=0
+
+    @staticmethod
+    def done(request,job):
+        # Callback errors are swallowed by the queue. A missing result is caught below.
+        output=request.get_output_tensor(0).data
+        job["ids"],job["scores"]=output.argmax(-1),output.max(-1)
+
+    def prepare(self,line):
+        import math
+        import cv2
+        import numpy as np
+        h,w=line.shape[:2]
+        used=max(1,math.ceil(48*w/h))
+        width=max(self.MIN_WIDTH,math.ceil(used/self.STEP)*self.STEP)
+        data=np.zeros((1,3,48,width),np.float32)
+        data[0,:,:,:used]=(cv2.resize(line,(used,48)).astype(np.float32).transpose(2,0,1)/255-.5)/.5
+        return data,w/h,width/48
+
+    def __call__(self,args):
+        import time
+        import numpy as np
+        from rapidocr.ch_ppocr_rec.typings import TextRecOutput
+        began=time.perf_counter()
+        lines=[args.img] if isinstance(args.img,np.ndarray) else args.img
+        keys=[(line.shape,hashlib.sha256(np.ascontiguousarray(line)).digest()) for line in lines]
+        fresh={}
+        for key,line in zip(keys,lines):
+            if key not in self.entries and key not in fresh:
+                data,ratio,padded=self.prepare(line)
+                fresh[key]={"data":data,"ratio":ratio,"padded":padded}
+        # Longest first keeps the last worker from finishing alone.
+        for job in sorted(fresh.values(),key=lambda job:-job["data"].shape[3]):
+            self.queue.start_async([job["data"]],job)
+        self.queue.wait_all()
+        found={key:self.entries[key] for key in keys if key in self.entries}
+        for key,job in fresh.items():
+            if "scores" not in job:raise RuntimeError("OCR 인식 실패")
+            decoded,_=self.decode((job["ids"],job["scores"]),False,
+                                  wh_ratio_list=[job["ratio"]],max_wh_ratio=job["padded"])
+            found[key]=decoded[0]
+        for key in keys:
+            self.entries[key]=found[key]
+            self.entries.move_to_end(key)
+        while len(self.entries)>self.LIMIT:self.entries.popitem(last=False)
+        self.total+=len(keys)
+        self.hits+=len(keys)-len(fresh)
+        texts,scores=zip(*(found[key] for key in keys))
+        return TextRecOutput(lines,texts,scores,(None,)*len(lines),time.perf_counter()-began)
+
+
 def load_engine():
     # No model, dictionary or other runtime downloads.
     def offline(event,args):
@@ -91,6 +162,7 @@ def load_engine():
         params.update({key+"model_path":str(path),key+"engine_type":EngineType.OPENVINO,
                        key+"model_type":ModelType.MOBILE,key+"ocr_version":OCRVersion.PPOCRV5})
     engine=RapidOCR(params=params)
+    engine.text_rec=LineRecognizer(engine._load_rec_model())
     from PIL import Image,ImageDraw,ImageFont
     sample=Image.new("RGB",(512,100),"white")
     ImageDraw.Draw(sample).text((30,15),"Desk 123",font=ImageFont.load_default(size=48),fill="black")
@@ -123,8 +195,10 @@ def main():
         if sys.argv[1:]==["--test"]:return
         for line in sys.stdin:
             request=json.loads(line)
+            engine.text_rec.hits=engine.text_rec.total=0
             rows=read(engine,request["path"])
-            print(json.dumps({"request_id":request["request_id"],"rows":rows}),file=reply,flush=True)
+            print(json.dumps({"request_id":request["request_id"],"rows":rows,
+                              "hits":engine.text_rec.hits,"inputs":engine.text_rec.total}),file=reply,flush=True)
 
 
 if __name__=="__main__":main()

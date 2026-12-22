@@ -127,6 +127,7 @@ class Wayland:
             screen=next((s for s in screens if s.name()==wanted),None) if wanted else QGuiApplication.primaryScreen()
             if screen is None:raise RuntimeError("캡처할 모니터를 찾지 못했습니다: "+str(wanted))
             rect=screen.geometry();self.region=[rect.x(),rect.y(),rect.width(),rect.height()]
+            (self.state/"capture-current.png").unlink(missing_ok=True)  # Written by 0.20 and older.
             self.capture()  # Prove screenshot authorization before enabling input.
             return
         dbus = self.dbus
@@ -223,12 +224,16 @@ class Wayland:
             if os.environ.get("DESK_SCREEN") and screen.name()!=os.environ["DESK_SCREEN"]:
                 raise RuntimeError("커서를 DESK_SCREEN으로 지정한 모니터에 두어야 합니다")
             rect=screen.geometry();self.region=[rect.x(),rect.y(),rect.width(),rect.height()]
-            path=self.state/"capture-current.png"
+            # Uncompressed: PNG encode and decode cost ~0.3s per 4K capture. The raw
+            # pixels go through the user-only runtime directory (RAM), not the disk.
+            runtime=Path(os.environ.get("XDG_RUNTIME_DIR") or self.state)
+            path=runtime/("desk-capture-"+str(os.getpid())+".bmp")
             path.unlink(missing_ok=True)
             # Spectacle is KDE's already-authorized screen capture executable.
             # Background/nonotify/new-instance avoids UI, clipboard and any
             # existing user Spectacle window. desk owns the visible stop panel.
             environment=dict(os.environ);environment.pop("QT_WAYLAND_SHELL_INTEGRATION",None)
+            environment["QT_QUICK_BACKEND"]="software"  # No GPU scene for a hidden window.
             process=subprocess.Popen(["spectacle","--new-instance","--background","--nonotify","--current","--output",str(path)],stdout=subprocess.DEVNULL,stderr=subprocess.PIPE,env=environment)
             deadline=time.monotonic()+7
             try:
@@ -241,6 +246,7 @@ class Wayland:
                 with Image.open(path) as im:return im.convert("RGB"),list(self.region)
             finally:
                 if process.poll() is None:process.kill();process.wait()
+                path.unlink(missing_ok=True)
         return self.read_frame(1),list(self.region)
 
     @staticmethod

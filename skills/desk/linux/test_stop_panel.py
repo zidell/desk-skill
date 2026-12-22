@@ -1,6 +1,6 @@
 """Stop-panel regression checks without starting a desktop control session."""
 import ast
-from desk_linux import DeskError,STOP
+from desk_linux import DeskError,STOP,timed
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -17,10 +17,10 @@ class StopPanelTests(unittest.TestCase):
         subset=ast.Module(body=[ast.ClassDef(name="Session",bases=[],keywords=[],body=methods,decorator_list=[])],type_ignores=[])
         self.temp=TemporaryDirectory();self.addCleanup(self.temp.cleanup)
         self.state=Path(self.temp.name)
-        namespace={"DeskError":DeskError,"STOP":STOP,"STATE":self.state,"CLICK":Mock(),"time":Mock(),"STYLE":{"height":64,"bottomMargin":12}}
+        namespace={"DeskError":DeskError,"timed":timed,"STOP":STOP,"STATE":self.state,"CLICK":Mock(),"time":Mock(),"STYLE":{"height":64,"bottomMargin":12}}
         exec(compile(ast.fix_missing_locations(subset),str(source),"exec"),namespace)
         self.session=namespace["Session"]()
-        s=self.session;s.observation=None
+        s=self.session;s.observation=None;s.phases={}
         s.panel=Mock();s.marks=SimpleNamespace(target=True,elements=[1],ripple=True,hide=Mock())
         s.backend=Mock();s.active=True;s.show_message=Mock();s.pump=Mock();s.place_panel=Mock();s.popup_pending=False
         s.backend.snapshot.return_value={"popups":False}

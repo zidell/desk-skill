@@ -18,10 +18,13 @@ def worker():
     return OpenVinoWorker([str(PYTHON),"-I","-B","-u",str(SHARED),"--serve"])
 
 
-def recognize(client,path,bounds,pump,on_started=None):
+def recognize(client,path,bounds,pump,on_started=None,event=None):
     from PIL import Image
     with Image.open(path) as im:w,h=im.size
-    rows=client.exchange({"path":str(path)},pump,20,on_started)["rows"]
+    result=client.exchange({"path":str(path)},pump,20,on_started)
+    rows=result["rows"]
+    if event is not None and "inputs" in result:
+        event.update(rec_hits=result["hits"],rec_inputs=result["inputs"])
     sx,sy=bounds[2]/w,bounds[3]/h
     lines=[]
     for x,y,width,height,text in rows:

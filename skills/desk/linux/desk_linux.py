@@ -1,6 +1,7 @@
 """Linux desk CLI and persistent visible session; display-specific code is in adapters."""
 import csv
 import fcntl
+import functools
 import hashlib
 import importlib.util
 import io
@@ -96,6 +97,20 @@ def run(argv, pump=None, timeout=15, input_data=None, on_started=None):
         if process.poll() is None:process.kill();process.communicate()
 
 
+def timed(name):
+    """Add one phase's wall time to the command record. Phases may overlap."""
+    def wrap(method):
+        @functools.wraps(method)
+        def run_phase(self,*args,**kwargs):
+            began=time.monotonic()
+            try:return method(self,*args,**kwargs)
+            finally:
+                spent=self.phases.setdefault(name,[0,0])
+                spent[0]+=1;spent[1]+=round((time.monotonic()-began)*1000)
+        return run_phase
+    return wrap
+
+
 def doctor():
     import openvino_ocr
     import importlib.util
@@ -142,9 +157,11 @@ class Session:
     dialogs=()
     seen_dialogs=()
     partial=None
+    phases={}
 
     def __init__(self, app):
         self.ocr_events=[]
+        self.phases={}
         from PyQt6 import QtCore,QtGui,QtWidgets
         self.app=app;self.QtCore=QtCore;self.QtGui=QtGui;self.QtWidgets=QtWidgets
         self.backend=None;self.active=False;self.busy=False;self.lines=[];self.warnings=[];self.last_activity=0;self.last_epoch=None
@@ -307,6 +324,7 @@ class Session:
             if (STATE/"stopped").exists():raise DeskError(3,STOP)
             raise
 
+    @timed("capture")
     def capture(self, region=None):
         from resources import prune_shots
         protected=[self.observation["image"]] if self.observation else []
@@ -425,6 +443,7 @@ class Session:
             raise DeskError(6,"대화상자 또는 암호 입력칸이 바뀌었습니다. desk see로 확인하세요")
         return controls
 
+    @timed("accessibility")
     def accessibility(self, window):
         try:
             result=self.accessibility_worker.request(window,self.pump,timeout=5)
@@ -452,6 +471,7 @@ class Session:
         for element in elements:element["src"]=sorted(element["src"])
         return elements,bindings
 
+    @timed("ocr")
     def ocr_lines(self, path, bounds, use="elements+image", on_started=None):
         event={"use":use,"rows":None}
         self.ocr_events.append(event)
@@ -472,7 +492,7 @@ class Session:
                     fn,on_started=on_started,None
                     if fn:fn()
                 try:
-                    lines=openvino_ocr.recognize(self.ocr_worker,path,bounds,self.ocr_pump,started)
+                    lines=openvino_ocr.recognize(self.ocr_worker,path,bounds,self.ocr_pump,started,event)
                     if lines:engine="openvino"
                     else:event["fallback"]="empty"
                 except (OSError,EOFError,ValueError) as error:
@@ -648,6 +668,7 @@ class Session:
         if not self.layer and getattr(self.backend,"guard",None):
             self.backend.guard.PlaceOverlay(os.getpid(),*map(round,self.marks.region))
 
+    @timed("move")
     def move(self,x,y,window):
         if not math.isfinite(x) or not math.isfinite(y) or not CLICK.contains(self.backend.region,x,y):
             raise DeskError(2,"커서 좌표가 선택한 화면 밖입니다")
@@ -1058,7 +1079,7 @@ class Session:
                 image.save(tmp,format="PNG",compress_level=1)
                 tmp.flush()
                 try:
-                    lines=openvino_ocr.recognize(self.ocr_worker,tmp.name,bounds,self.ocr_pump)
+                    lines=openvino_ocr.recognize(self.ocr_worker,tmp.name,bounds,self.ocr_pump,event=event)
                 except (OSError,EOFError,ValueError):
                     return False
             event["rows"]=len(lines)
@@ -1397,6 +1418,7 @@ class Session:
             if self.busy:raise DeskError(6,"다른 desk 명령이 실행 중입니다")
             self.busy=True
             self.ocr_events=[]
+            self.phases={};began=time.monotonic()
             FUSION._RULES=None
             try:
                 result=self.command_result(argv)
@@ -1404,6 +1426,9 @@ class Session:
                 result={"code":2,"output":str(error)}
             finally:
                 events=self.ocr_events
+                if self.phases:
+                    # [calls, milliseconds] per phase, for desk review.
+                    events.append({"use":"timing","total_ms":round((time.monotonic()-began)*1000),**self.phases})
                 self.busy=False
         except CLICK.StaleClick as error:result={"code":6,"output":str(error)}
         except DeskError as error:result={"code":error.code,"output":str(error)}
