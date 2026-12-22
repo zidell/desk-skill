@@ -23,7 +23,7 @@
   "region": "#33E6F2",
   "target": "#FF8C0D",
   "miss": "#F23333",
-  "scanOpacityPercent": 25,
+  "scanOpacityPercent": 45,
   "scanMilliseconds": 600,
   "userPointerThresholdPixels": 10,
   "clickPixelTolerance": 3,
