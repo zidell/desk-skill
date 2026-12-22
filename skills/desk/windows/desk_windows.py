@@ -810,6 +810,18 @@ def ask(args):
     print(f"질문 {id} · 직접 본 답을 desk ask-ref {id} '답'으로 남기세요. 로컬 모델 답은 비교용입니다.")
 
 
+def blocked_folders():
+    """Folders an elevated desk created with an owner-only ACL before 0.23.3."""
+    import desk_openvino
+    blocked=[]
+    for path in (STATE/"logs",desk_openvino.HOME,Path.home()/".config"/"desk"):
+        try:
+            with os.scandir(path):pass
+        except PermissionError:blocked.append(str(path))
+        except OSError:pass
+    return blocked
+
+
 def doctor():
     info={"os":sys.platform,"python":sys.executable,"native":str(EXE),"state":str(STATE),"panel":panel_alive(),"stopped":(STATE/"stopped").exists()}
     # Load torch before WinRT: the reverse order can prevent c10.dll initialization on Windows.
@@ -839,6 +851,10 @@ def doctor():
     info["detector_weights"]=(STATE/"omni"/"weights"/"icon_detect_v3"/"model.pt").exists()
     import ocr_worker
     info["ocr_engine"]="openvino" if ocr_worker.engine.enabled() and not (STATE/"use-winrt").exists() else "winrt"
+    blocked=blocked_folders()
+    if blocked:
+        info["access_denied"]=blocked
+        info["access_hint"]="관리자 권한 desk가 만든 폴더라 일반 권한으로 열 수 없습니다. 관리자 PowerShell에서 실행하세요 → "+"; ".join(f'icacls "{p}" /reset /T /C /Q' for p in blocked)
     info["local_vision"]=load("vision.json",{})
     info["desktop"]=native("window",structured=True,stopped=False)["desktop"]
     print(json.dumps(info,ensure_ascii=False,indent=2))

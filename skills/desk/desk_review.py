@@ -26,7 +26,8 @@ def recent(now):
     """One file per completed command so stop/status never lock an active command."""
     if DIRECTORY.is_symlink():
         raise OSError("로그 폴더가 링크입니다")
-    DIRECTORY.mkdir(mode=0o700, parents=True, exist_ok=True)
+    # On Windows 0o700 becomes an owner-only ACL; an elevated desk would lock out a normal one.
+    DIRECTORY.mkdir(mode=0o777 if os.name == "nt" else 0o700, parents=True, exist_ok=True)
     files = []
     for path in DIRECTORY.glob("desk-*.json"):
         match = re.fullmatch(r"desk-(\d+)-[a-f0-9]{32}\.json", path.name)

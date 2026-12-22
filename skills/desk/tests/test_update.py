@@ -393,6 +393,10 @@ raise SystemExit(u.bootstrap(pathlib.Path(root),["begin","fixture"]))
         root = self.base / "entry"
         root.mkdir()
         shutil.copy(SOURCE / "desk.py", root / "desk.py")
+        # Windows checks the SSH relay before the updater.
+        if sys.platform == "win32":
+            (root / "windows").mkdir()
+            shutil.copy(SOURCE / "windows/desk_ssh.py", root / "windows/desk_ssh.py")
         (root / "desk-update.py").write_text('import sys\nprint("updater-first",*sys.argv[1:])\nraise SystemExit(6)\n')
         result = subprocess.run([sys.executable, str(root / "desk.py"), "begin", "테스트"], capture_output=True, text=True)
         self.assertEqual(result.returncode, 6)

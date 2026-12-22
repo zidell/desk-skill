@@ -17,6 +17,7 @@ import sys
 import tempfile
 import time
 import urllib.request
+import uuid
 import zipfile
 
 REPO = "https://github.com/zidell/desk-skill.git"
@@ -145,7 +146,7 @@ def plugin_host(root):
 def run(argv, cwd=None, timeout=20):
     env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_SSH_COMMAND": "ssh -oBatchMode=yes"}
     return subprocess.run([str(x) for x in argv], cwd=cwd, env=env,
-                          stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=timeout, check=True).stdout.strip()
+                          stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace", timeout=timeout, check=True).stdout.strip()
 
 
 def git(root, *args, timeout=20):
@@ -265,7 +266,9 @@ def copy_update(root, current, latest):
         raise Deferred("스킬 사본에 로컬 변경이 있어 자동 패치를 보류합니다")
     incoming = release_files(latest)
     # Same-parent staging is required even when the skill is on another volume.
-    directory = Path(tempfile.mkdtemp(prefix=".desk-update-", dir=root.parent))
+    # Not mkdtemp: on Windows its owner-only ACL would stay on the renamed skill folder.
+    directory = root.parent / (".desk-update-" + uuid.uuid4().hex)
+    directory.mkdir()
     stage = directory / "new"
     backup = directory / "old"
     try:

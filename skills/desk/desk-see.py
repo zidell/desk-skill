@@ -999,7 +999,7 @@ def draw_marks(elements, image, ox, oy, pw, out, *, rows, colors=None, whole_lin
 def main():
     cmd, args = sys.argv[1], sys.argv[2:]
     if cmd == "redact-init":
-        USER_RULES.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        USER_RULES.parent.mkdir(parents=True, exist_ok=True, mode=0o777 if os.name == "nt" else 0o700)
         try:
             with USER_RULES.open("xb") as out:
                 out.write(DEFAULT_RULES.read_bytes())

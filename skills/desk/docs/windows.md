@@ -26,6 +26,7 @@ macOS 같은 앱별 권한 승인은 없다. `desk doctor`가 다음을 알려 �
 - `ocr_languages`: 설치된 Windows OCR 언어. 한국어나 영어가 없으면 `ocr_hint`대로 **설정 → 시간 및 언어 → 언어 및 지역**에서 그 언어의 광학 문자 인식 기능을 설치한다. 한국어만 있어도 섞인 영문을 인식한다.
 - `elevated`: desk가 관리자 권한으로 실행 중인지. 관리자 권한 앱은 일반 권한 프로세스의 입력을 막는다(UIPI). 그런 앱을 다뤄야 하면 에이전트 터미널을 관리자 권한으로 실행한다. UAC 같은 보호된 데스크톱은 OS가 실제로 입력을 막을 때만 사용자에게 필요한 동작을 알린다.
 - `cuda`, `detector_weights`, `local_vision`: 선택 구성 요소 상태.
+- `access_denied`: 0.23.2 이하의 desk를 관리자 권한(SSH 브리지 포함)으로 실행할 때 만들어져 일반 권한으로 열 수 없는 폴더. `access_hint`의 `icacls ... /reset` 명령을 관리자 PowerShell에서 한 번 실행하면 상속 권한으로 돌아온다. 그 전에는 Windows OCR로 읽고 작업 기록은 저장하지 못한다.
 
 ## 실행
 
@@ -55,6 +56,7 @@ Windows OpenSSH의 프로세스는 세션 0에서 실행되므로 로그인된 E
 
 ## 구현 규칙
 
+- Windows에서 폴더를 `mode=0o700`이나 `tempfile`의 임시 폴더로 만들어 남기지 않는다. Python 3.13은 이때 소유자·관리자 전용 ACL을 걸고, 관리자 권한에서 만들면 같은 사용자의 일반 권한 프로세스가 열지 못한다. 임시 폴더에서 옮긴 파일에도 ACL이 남는다. `tests/test_windows_acl.py`로 확인한다.
 - 캡처는 GDI, 좌표는 캡처·UIA·패널·입력 모두 physical pixel/virtual desktop 기준이다.
 - UIA는 보이는 foreground 컨트롤의 이름·종류·상태만 읽는다. ValuePattern·TextPattern이나 컨트롤 동작은 호출하지 않는다.
 - `open`/`see`는 한 캡처로 OCR·UIA·검출을 병렬 실행하고 완료된 인식 표시를 한 번만 그린다. 검출기는 인증된 named pipe로 모델을 재사용한다.

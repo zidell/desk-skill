@@ -5,7 +5,6 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
-import tempfile
 import urllib.request
 
 HOME=Path.home()/".cache/desk/openvino-v1"
@@ -15,6 +14,9 @@ MODELS={
     "rec/korean_PP-OCRv5_rec_mobile.onnx":"cd6e2ea50f6943ca7271eb8c56a877a5a90720b7047fe9c41a2e541a25773c9b",
 }
 READY=HOME/"ready"
+# Python 3.13 turns 0o700 into an owner-only ACL on Windows. Created by an elevated
+# process it locks out the same user's normal shell, so inherit the profile ACL there.
+PRIVATE=0o777 if os.name=="nt" else 0o700
 
 def valid(path,digest):
     return path.is_file() and hashlib.sha256(path.read_bytes()).hexdigest()==digest
@@ -43,7 +45,7 @@ def windows_runtime():
 
 
 def install():
-    HOME.mkdir(parents=True,exist_ok=True,mode=0o700)
+    HOME.mkdir(parents=True,exist_ok=True,mode=PRIVATE)
     READY.unlink(missing_ok=True)
     if os.name=="nt":windows_runtime()
     else:linux_runtime()
@@ -51,18 +53,22 @@ def install():
         path=HOME/Path(name).name
         if valid(path,digest):continue
         url="https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/onnx/PP-OCRv5/"+name
-        with tempfile.TemporaryDirectory(dir=HOME) as tmp:
-            target=Path(tmp)/path.name
+        # A temporary directory would leave its restrictive ACL on the moved model.
+        target=path.with_name(path.name+".part")
+        try:
             urllib.request.urlretrieve(url,target)
             if not valid(target,digest):raise RuntimeError("OCR 모델 체크섬 불일치")
             target.replace(path)
+        finally:target.unlink(missing_ok=True)
     subprocess.run([PYTHON,"-I","-B",Path(__file__).resolve(),"--test"],check=True,timeout=90)
     READY.write_text("PP-OCRv5 · OpenVINO\n")
 
 
 def enabled():
-    return (os.environ.get("DESK_OCR_ENGINE","auto") not in ("tesseract","winrt")
-            and READY.is_file() and PYTHON.is_file())
+    try:
+        return (os.environ.get("DESK_OCR_ENGINE","auto") not in ("tesseract","winrt")
+                and READY.is_file() and PYTHON.is_file())
+    except PermissionError:return False
 
 
 def validate_rows(rows):
