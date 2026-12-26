@@ -49,7 +49,7 @@ if sys.platform == "win32":
     os.environ["PYTHONPYCACHEPREFIX"] = sys.pycache_prefix
     os.environ.pop("DESK_UPDATE_READY", None)
     import desk_review, desk_windows
-    raise SystemExit(desk_review.run(desk_windows.main, sys.argv[1:], desk_windows.OCR_EVENTS))
+    raise SystemExit(desk_review.run(desk_windows.main, sys.argv[1:], desk_windows.OCR_EVENTS, desk_windows.TIMING_MS))
 if sys.platform == "darwin":
     import desk_review
     raise SystemExit(desk_review.mac(sys.argv[1:]))

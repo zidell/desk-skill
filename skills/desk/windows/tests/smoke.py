@@ -156,6 +156,79 @@ class Headless(unittest.TestCase):
                 shutdown()
 
 
+class Latency(unittest.TestCase):
+    def setUp(self):
+        from unittest.mock import patch
+        sys.path.insert(0, str(ROOT/"windows"))
+        import desk_windows as w
+        self.w = w
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.state = Path(folder.name)
+        def replace(obj, name, *args, **kwargs):
+            mock = patch.object(obj, name, *args, **kwargs)
+            self.addCleanup(mock.stop)
+            return mock.start()
+        self.replace = replace
+        replace(w, "STATE", self.state)
+        replace(w, "panel_alive", return_value=True)
+        replace(w, "TIMING_MS", {})
+        self.native = replace(w, "native", side_effect=AssertionError("unexpected UI action"))
+        w.save("session.json", {"id": "test"})
+
+    def test_background_detector(self):
+        w = self.w
+        self.assertEqual(w.ensure_detector(), "missing")
+        weights = self.state/"omni"/"weights"/"icon_detect_v3"/"model.pt"
+        weights.parent.mkdir(parents=True)
+        weights.touch()
+        spawn = self.replace(subprocess, "Popen")
+        spawn.return_value.pid = 123
+        self.replace(w, "pid_alive", side_effect=lambda pid: bool(pid))
+        self.replace(time, "sleep", side_effect=AssertionError("blocking startup"))
+        self.assertFalse(w.detector_listening(w.detector_socket()))
+        self.assertEqual(w.ensure_detector(), "starting")
+        with self.assertRaisesRegex(OSError, "준비 중"):
+            w.detector("fixture", [0,0,100,100])
+        self.replace(w, "detector_listening", return_value=True)
+        self.assertEqual(w.ensure_detector(), "ready")
+        spawn.assert_called_once()
+
+    def test_stale_action_does_not_wait(self):
+        w = self.w
+        w.save("expect.json", {"inputEpoch":"old"})
+        w.write("user-input", "new")
+        self.replace(time, "sleep", side_effect=AssertionError("waited for stale action"))
+        with self.assertRaises(w.DeskError) as error:
+            w.action("sequence", [])
+        self.assertEqual(error.exception.code, 6)
+        self.native.assert_not_called()
+        self.assertIn("idle_wait", w.TIMING_MS)
+        (self.state/"stopped").touch()
+        with self.assertRaises(w.DeskError) as error:
+            w.action_target()
+        self.assertEqual(error.exception.code, 3)
+
+    def test_idle_wait_detects_new_input(self):
+        w = self.w
+        w.write("user-input", "first")
+        def intervene(seconds):
+            w.write("user-input", "second")
+        pause = self.replace(time, "sleep", side_effect=intervene)
+        with self.assertRaises(w.DeskError) as error:
+            w.wait_idle("first")
+        self.assertEqual(error.exception.code, 6)
+        pause.assert_called_once()
+        self.native.assert_not_called()
+
+    def test_command_timing(self):
+        cli("status")
+        logs = sorted((STATE/"logs").glob("desk-*.json"))
+        record = json.loads(logs[-1].read_text(encoding="utf-8"))
+        self.assertEqual(record["request"], ["status"])
+        self.assertGreaterEqual(record["timing_ms"]["command"], 0)
+
+
 @unittest.skipUnless(WIDGET,"--widget은 사용자 앱 입력 없이 위젯·인식 표시 구성 요소를 검증합니다")
 class WidgetComponents(unittest.TestCase):
     def test_widget_scan_and_single_escape(self):

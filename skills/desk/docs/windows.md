@@ -85,6 +85,12 @@ $py = "$env:USERPROFILE\.cache\desk\windows\Scripts\python.exe"
 & $py -X utf8 '<skill>\windows\tests\reflow.py'          # 로딩·리플로우 중 오래된 클릭 방지
 ```
 
+## 시작과 입력 대기
+
+- `begin`에서 선택 설치한 아이콘 검출기를 백그라운드로 실행한다. Windows 명명된 파이프가 연결 가능한지 기다리지 않고 확인한다. 준비 전에는 OCR·UI Automation으로 진행하고, 준비 뒤에는 인증된 연결에서 검출 결과를 받는다.
+- 사용자가 입력한 뒤 5초 동안 화면 읽기와 조작을 미룬다. 이미 사용자가 개입해 마지막 화면 근거가 무효인 조작은 대기 전과 도중에 종료 코드 6으로 취소한다. 중지 신호는 코드 3이 우선한다.
+- `desk review`의 Windows `timing_ms`에서 `command`는 명령 본체, `idle_wait`는 사용자 입력 대기 검사 누계, `detector_start`는 검출기 시작 요청과 상태 확인, `step`은 네이티브 입력 처리 시간이다. 각 구간은 명령 본체에 포함된다. Python 실행과 자동 업데이트, 기록 저장은 제외한다. 화면 인식은 `ocr` 항목의 `snapshot_ms.total`로 따로 확인한다.
+
 ## OpenVINO 선택 설치
 
 기본 설치 후 제어 세션을 끝내고 `desk.exe setup --openvino`를 실행한다. 다음 `begin`부터 한국어·영어 PP-OCRv5를 CPU로 실행한다. `desk.exe setup --winrt`로 기본 엔진을 선택할 수 있다. `doctor`의 `ocr_engine`은 선택한 엔진이고, 작업 기록의 `ocr`에서 실제 엔진·소요 시간·대체 사유를 확인한다.

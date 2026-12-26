@@ -170,14 +170,34 @@ def ensure_session():
         raise DeskError(2, "제어 세션 또는 중지 패널이 없습니다. 새 요청이면 desk begin '요청 요약'부터 실행하세요.")
 
 
-def wait_idle():
+TIMING_MS = {}
+
+
+def wait_idle(expected_epoch=None):
     ensure_session()
+    started = time.monotonic()
+    try:
+        _wait_idle(expected_epoch)
+    finally:
+        elapsed = round((time.monotonic() - started) * 1000)
+        TIMING_MS["idle_wait"] = TIMING_MS.get("idle_wait", 0) + elapsed
+
+
+def _wait_idle(expected_epoch):
     idle = float(os.environ.get("DESK_USER_IDLE", "5"))
     announced = False
     while True:
         check_stop()
         if not panel_alive():
             raise DeskError(2, "중지 패널 연결이 끊겨 멈춤")
+        # An invalidated action cannot become valid again by waiting.
+        if expected_epoch is not None:
+            try:
+                changed = CLICK.input_epoch(STATE) != expected_epoch
+            except PermissionError:
+                changed = True
+            if changed:
+                raise DeskError(6, "화면을 읽은 뒤 사용자가 개입했습니다. 다시 읽으세요.")
         try:
             age = time.time() - (STATE / "user-input").stat().st_mtime
         except FileNotFoundError:
@@ -394,12 +414,17 @@ def detector_socket():
     return "\\\\.\\pipe\\desk-detect-" + hashlib.sha256(str(STATE).encode()).hexdigest()[:16]
 
 
+def detector_listening(sock):
+    # NMPWAIT_NOWAIT checks availability without opening a connection.
+    return bool(ctypes.windll.kernel32.WaitNamedPipeW(ctypes.c_wchar_p(sock), 1))
+
+
 def ensure_detector():
+    check_stop()
     weights = STATE / "omni" / "weights" / "icon_detect_v3" / "model.pt"
     if not weights.exists():
-        return False
+        return "missing"
     sock = detector_socket()
-    fuse = module("desk_fusion", "desk-see.py")
     revision = hashlib.sha256((ROOT / "desk-see.py").read_bytes() + (ROOT / "windows" / "local_vision.py").read_bytes()
                               + read("vision.json").encode()).hexdigest()
     if pid_alive(read("detector.pid")) and read("detector.revision") != revision:
@@ -410,11 +435,6 @@ def ensure_detector():
             worker.wait(5)
         else:
             raise DeskError(2, "검출기 PID가 다른 프로세스를 가리켜 종료하지 않았습니다.")
-    if pid_alive(read("detector.pid")):
-        try:
-            return fuse.request(sock, "ping", timeout=.5) == "ready"
-        except (OSError, EOFError, TimeoutError):
-            pass
     if not pid_alive(read("detector.pid")):
         if not (STATE / "detector.auth").exists():
             (STATE / "detector.auth").write_bytes(os.urandom(32))
@@ -423,19 +443,14 @@ def ensure_detector():
                                  stdin=subprocess.DEVNULL, stdout=log_file, stderr=log_file, creationflags=BACKGROUND_FLAGS)
         write("detector.pid", str(p.pid))
         write("detector.revision", revision)
-    for _ in range(200):
-        check_stop()
-        if not pid_alive(read("detector.pid")):
-            return False
-        try:
-            return fuse.request(sock, "ping", timeout=.2) == "ready"
-        except (OSError, EOFError, TimeoutError):
-            time.sleep(.1)
-    return False
+    return "ready" if detector_listening(sock) else "starting"
 
 
 def detector(path, b):
-    if not ensure_detector():
+    status = ensure_detector()
+    if status == "starting":
+        raise OSError("준비 중이라 이번 화면은 OCR과 접근성 정보만 사용합니다")
+    if status == "missing":
         return ""
     fuse = module("desk_fusion", "desk-see.py")
     return fuse.request(detector_socket(), f"{path}\t{b[0]}\t{b[1]}\t{b[2]}")
@@ -607,11 +622,17 @@ def choose(rows, nth=None):
     raise DeskError(1, "AMBIGUOUS: 여러 곳이 일치합니다. desk click-el 번호로 고르세요.")
 
 
-def action(kind, args, box=None, text=None, observed_box=None):
-    wait_idle()
+def action_target():
+    check_stop()
     want = load("expect.json")
     if not want:
         raise DeskError(6, "마지막으로 본 화면이 없습니다. desk see로 확인하세요.")
+    wait_idle(want.get("inputEpoch"))
+    return want
+
+
+def action(kind, args, box=None, text=None, observed_box=None):
+    want = action_target()
     w = want["window"]
     blocked_host(w, kind in ("key", "type"))
     plan = None
@@ -636,8 +657,11 @@ def action(kind, args, box=None, text=None, observed_box=None):
     log("조작: " + kind)
     started=time.monotonic()
     try:
-        result = native("step", structured=True, timeout=30,
-                        input_data=json.dumps(request, ensure_ascii=False).encode("utf-8"))
+        try:
+            result = native("step", structured=True, timeout=30,
+                            input_data=json.dumps(request, ensure_ascii=False).encode("utf-8"))
+        finally:
+            TIMING_MS["step"] = round((time.monotonic()-started)*1000)
     except DeskError as error:
         if kind!="sequence" or error.code==3:raise
         CLICK.invalidate(STATE)
@@ -650,7 +674,7 @@ def action(kind, args, box=None, text=None, observed_box=None):
                 snapshot(use_detector=False,expected=(signature(w),epoch))
         raise
     log("입력 측정 "+kind+" "+str(result.get("completed",1))+"단계 "+
-        str(round((time.monotonic()-started)*1000))+"ms 캡처 "+str(result.get("captures","-"))+"회",display=False)
+        str(TIMING_MS["step"])+"ms 캡처 "+str(result.get("captures","-"))+"회",display=False)
     CLICK.invalidate(STATE)
     (STATE / "elements.json").unlink(missing_ok=True)
     if result["closed"]:
@@ -779,9 +803,13 @@ def begin(summary):
         except OSError:
             (STATE/"ocr.pid").unlink(missing_ok=True)
             print("OpenVINO 시작 실패 · Windows OCR로 재확인합니다")
-    ready=ensure_detector()
+    started = time.monotonic()
+    status = ensure_detector()
+    TIMING_MS["detector_start"] = round((time.monotonic() - started) * 1000)
     print("제어 시작 · 중지: ESC 한 번 또는 패널 중지 버튼")
-    print("로컬: " + ("PP-OCRv5 / OpenVINO" if session["openvino"] else "Windows OCR") + " + UI Automation" + (" + GPU/CPU 아이콘 검출" if ready else " · 검출기 미설치/시작 실패 (desk doctor)"))
+    label = {"ready": " + GPU/CPU 아이콘 검출", "starting": " · 아이콘 검출기 백그라운드 준비 중",
+             "missing": " · 검출기 미설치 (desk doctor)"}
+    print("로컬: " + ("PP-OCRv5 / OpenVINO" if session["openvino"] else "Windows OCR") + " + UI Automation" + label[status])
 
 
 def ask(args):
@@ -971,8 +999,7 @@ def dispatch(cmd,args):
             if time.monotonic()>=until:raise DeskError(1,"기다린 글자가 나타나지 않거나 사라지지 않음: "+text)
             check_stop();time.sleep(.25)
     if cmd in ("click-el","click-text"):
-        wait_idle();want=load("expect.json")
-        if not want:raise DeskError(6,"마지막으로 본 화면이 없습니다. desk see로 확인하세요.")
+        want=action_target()
         w=want["window"];blocked_host(w)
         if cmd=="click-el":
             cached=load("elements.json")
@@ -1033,6 +1060,7 @@ def dispatch(cmd,args):
 
 def main(argv):
     global QUIET
+    TIMING_MS.clear()
     QUIET=False
     STATE.mkdir(parents=True,exist_ok=True);(STATE/"shots").mkdir(exist_ok=True)
     if argv and argv[0]=="-q":QUIET=True;argv=argv[1:]

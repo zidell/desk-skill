@@ -174,7 +174,7 @@ def session_main():
             raise ValueError("세션 명령이 아닙니다")
         desk_windows.OCR_EVENTS.clear()
         with redirect_stdout(StringIO()) as out, redirect_stderr(StringIO()) as err:
-            code = desk_review.run(desk_windows.main, argv, desk_windows.OCR_EVENTS)
+            code = desk_review.run(desk_windows.main, argv, desk_windows.OCR_EVENTS, desk_windows.TIMING_MS)
         print(json.dumps(dict(code=code, stdout=out.getvalue(), stderr=err.getvalue())), flush=True)
         if code == 3:
             return

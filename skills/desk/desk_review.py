@@ -57,7 +57,7 @@ def mask(record, redact):
     return record
 
 
-def save(argv, stdout, stderr, code, events):
+def save(argv, stdout, stderr, code, events, timing=None):
     now = time.time()
     recent(now)
     private = "--private-ascii-stdin" in argv
@@ -65,6 +65,8 @@ def save(argv, stdout, stderr, code, events):
                   route=os.environ.get("DESK_OUTPUT_ROUTE", "local"),
                   request=["type", "[비공개]"] if private else argv,
                   ocr=events, stdout=stdout, stderr=stderr, exit=code)
+    if timing is not None:
+        record["timing_ms"] = timing
     path = DIRECTORY / f"desk-{int(now * 1000000)}-{uuid.uuid4().hex}.json"
     data = json.dumps(mask(record, redactor()), ensure_ascii=False, indent=2)
     tmp = tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=DIRECTORY, delete=False)
@@ -95,17 +97,20 @@ def show(args):
         return 2
 
 
-def run(main, argv, events):
+def run(main, argv, events, timing=None):
     cmd = argv[1] if argv[:1] == ["-q"] and len(argv) > 1 else (argv or ["help"])[0]
     if cmd not in COMMANDS:
         return main(argv)
     out, err = io.StringIO(), io.StringIO()
+    started = time.monotonic()
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
         code = main(argv)
+    if timing is not None:
+        timing["command"] = round((time.monotonic() - started) * 1000)
     sys.stdout.write(out.getvalue())
     sys.stderr.write(err.getvalue())
     try:
-        save(argv, out.getvalue(), err.getvalue(), code, events)
+        save(argv, out.getvalue(), err.getvalue(), code, events, timing)
     except (Exception, SystemExit):
         # Never retry an action or override a stop because recording failed.
         print("desk: 마스킹 설정 또는 저장 경로 오류로 기록을 저장하지 못했습니다.", file=sys.stderr)
