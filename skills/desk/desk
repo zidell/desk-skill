@@ -35,6 +35,8 @@ trace_ocr() {
     [ -n "${DESK_OCR_TRACE:-}" ] || return 0
     printf '%s %s\n' "$1" "$2" >>"$DESK_OCR_TRACE" || :
 }
+# Step times for the local record: desk_review.py reads the files' own times, so a mark starts no process.
+mark() { [ -z "${DESK_TIMING:-}" ] || : >"$DESK_TIMING/$1.$2"; }
 export DESK_WIDGET="$DIR/widget.json"
 STATE="${DESK_STATE:-$HOME/.cache/desk}"
 BIN="$STATE/desk-helper"
@@ -416,6 +418,7 @@ click_effect() {
         rm -f "$STATE/pre.png" "$STATE/post.png" "$STATE/pre-sig"
         return 0
     fi
+    : >"$STATE/acted"  # the press is done; what follows only watches for its effect
     [ -f "$STATE/pre.png" ] || return 0
     local i rc=5
     for i in 0 1 2 3; do
@@ -730,25 +733,29 @@ see_build() {
     mv -f "$new" "$raw"
     printf '%s' "$region" >"$STATE/see-region"
     IFS=, read -r ox oy pw _ <<<"$region"
-    "$BIN" ocrb "$raw" "$ox" "$oy" "$pw" >"$STATE/see-ocr.txt" &
+    mark recognize start
+    { "$BIN" ocrb "$raw" "$ox" "$oy" "$pw" >"$STATE/see-ocr.txt"; ocr_status=$?; mark ocr end; exit "$ocr_status"; } &
     ocr_pid=$!
-    "$BIN" ax 4 >"$STATE/see-ax.txt" 2>"$STATE/see-ax.err" &
+    { "$BIN" ax 4 >"$STATE/see-ax.txt" 2>"$STATE/see-ax.err"; mark accessibility end; } &
     "$BIN" blockers >"$STATE/see-block.txt" 2>/dev/null &
     if wait_detector; then
-        "$OMNI/bin/python" -I "$SEE_PY" detect "$SOCK" "$raw" "$ox" "$oy" "$pw" >"$STATE/see-det.txt" 2>/dev/null &
+        { "$OMNI/bin/python" -I "$SEE_PY" detect "$SOCK" "$raw" "$ox" "$oy" "$pw" >"$STATE/see-det.txt" 2>/dev/null; mark detector end; } &
     else
         : >"$STATE/see-det.txt"
     fi
     wait "$ocr_pid" || ocr_status=$?
     wait
+    mark recognize end
     if [ "$ocr_status" != 0 ]; then
         trace_ocr elements+image error
         die "OCR 실패로 그림을 내보내지 않음"
     fi
     trace_ocr elements+image "$(wc -l <"$STATE/see-ocr.txt")"
+    mark fuse start
     # Unnamed elements get the captioner's description of their pixels (source C).
     DESK_CAPTION_LATER=${later:+1} DESK_SOCK="$SOCK" "$OMNI/bin/python" -I "$SEE_PY" fuse "$STATE/see-ocr.txt" "$STATE/see-ax.txt" "$STATE/see-det.txt" \
         "$STATE/elements.tsv" "$raw" "$ox" "$oy" "$pw" ${marks:+"$marks"} || die "마스킹 실패로 결과를 내보내지 않음"
+    mark fuse end
     if [ -f "$STATE/panel-rect" ]; then  # the panel's own labels and input are not the screen
         awk -F'\t' -v r="$(cat "$STATE/panel-rect")" 'BEGIN { split(r, p, ",") }
             { split($2, c, ","); if (c[1] >= p[1] && c[1] <= p[1] + p[3] && c[2] >= p[2] && c[2] <= p[2] + p[4]) next; print }' \
@@ -809,6 +816,7 @@ see() {
     # Drawn before the list is printed: a reader that stops early (| head) ends desk with SIGPIPE.
     scan_focus "읽은 요소 $(wc -l <"$STATE/elements.tsv" | tr -d ' ')개" <"$STATE/elements.tsv"
     echo "→ $(window_title) · 요소 $(wc -l <"$STATE/elements.tsv" | tr -d ' ')개 (번호 · 중심 클릭 좌표 · 종류 · 이름 · 출처 A손쉬운사용/O글자/D검출/C그림설명)"
+    [ -z "${SETTLE_NOTE:-}" ] || echo "$SETTLE_NOTE"
     see_notes
     fmt_elements <"$STATE/elements.tsv"
     echo "그림: $marks (번호 상자: 파랑=손쉬운 사용, 분홍=검출만)"
@@ -842,23 +850,32 @@ typed_private() {
     "$BIN" typeascii-stdin <&3
 }
 
-# Waits until the front window stops changing (two equal captures in a row, at most about 4 s).
+# Waits until the front window rests (two equal captures in a row, at most about 4 s). SETTLE_NOTE tells
+# the AI how old the input is in this screen: an effect not visible yet is not a failed action.
+SETTLE_NOTE=""
 settle() {
-    local attempt region prev="" cur tok f="$STATE/settle-$$.png"
+    local region tok f="$STATE/settle-$$.png" result ms how place early missed
+    SETTLE_NOTE=""
+    mark settle start
     CAPTURE_WINDOW=$("$BIN" window)
     CAPTURE_INPUT=$(cat "$STATE/user-input" 2>/dev/null)
     region=$(window_region)
     tok=$(hide_focus)  # one hide for the whole wait: drawing between captures would never settle
-    for attempt in $(seq 1 15); do
-        [ "$attempt" = 1 ] || sleep 0.12
-        screencapture -x -R "$region" "$f" 2>/dev/null
-        cur=$(md5 -q "$f" 2>/dev/null)
-        [ -n "$prev" ] && [ "$cur" = "$prev" ] && break
-        prev="$cur"
-    done
-    # The last capture is the settled screen: the read that follows uses it (see_build).
-    mv -f "$f" "$STATE/settled.png" 2>/dev/null && printf '%s' "$region" >"$STATE/settled-region"
-    rm -f "$tok"
+    if result=$("$BIN" settle "$f" "$region"); then
+        # The last capture is the settled screen: the read that follows uses it (see_build).
+        mv -f "$f" "$STATE/settled.png" 2>/dev/null && printf '%s' "$region" >"$STATE/settled-region"
+        # Empty fields must survive: a tab in IFS would merge them.
+        IFS='|' read -r ms how place early missed <<<"${result//$'\t'/|}"
+        [ -z "${DESK_TIMING:-}" ] || [ -z "$early" ] || echo "$early $missed" >"$DESK_TIMING/settle-early"
+        SETTLE_NOTE="  (입력 $((ms / 1000)).$((ms % 1000 / 100))초 뒤 화면"
+        case "$how" in
+            moving) SETTLE_NOTE="$SETTLE_NOTE · $place 영역은 계속 움직임: 로딩 표시면 wait-for로 기다릴 것" ;;
+            changing) SETTLE_NOTE="$SETTLE_NOTE · 아직 바뀌는 중: 결과가 덜 나왔을 수 있음" ;;
+        esac
+        SETTLE_NOTE="$SETTLE_NOTE)"
+    fi
+    rm -f "$tok" "$f"
+    mark settle end
 }
 
 # Return the complete list and numbered picture once, ready for the next action.
@@ -870,7 +887,14 @@ look() {
 }
 
 # Runs an action, then reports what it changed.
-then_look() { "$@" || return $?; look; }
+then_look() {
+    rm -f "$STATE/acted"
+    mark action start
+    "$@" || return $?
+    [ -f "$STATE/acted" ] || : >"$STATE/acted"
+    mark action end
+    look
+}
 
 # Finds an element by name (accessibility name, OCR text) and clicks it. Exact names first; among
 # several, a control beats plain text; still several: lists them with numbers and fails.

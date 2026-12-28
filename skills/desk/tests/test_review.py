@@ -73,13 +73,24 @@ class ReviewTests(unittest.TestCase):
         with contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(review.run(lambda args: 3, ["stop"], []), 3)
 
+    def test_step_times_share_the_recognition_start(self):
+        for name, ms in {"settle.start": 100, "settle.end": 350, "recognize.start": 400, "ocr.end": 1000,
+                         "detector.end": 900, "recognize.end": 1010, "fuse.start": 1010}.items():
+            path = self.home / name
+            path.touch()
+            os.utime(path, ns=(ms * 1000000, ms * 1000000))
+        self.assertEqual(review.step_times(self.home), dict(settle=250, recognize=610, ocr=600, detector=500))
+        (self.home / "settle-early").write_text("1600 1\n")
+        times = review.step_times(self.home)
+        self.assertEqual((times["settle_early_at"], times["settle_early_missed"]), (1600, True))
+
     @unittest.skipIf(os.name == "nt", "Bash")
     def test_mac_ocr_failure(self):
         source = (ROOT / "desk").read_text()
         def extract(name):
             i = source.index("\n"+name+"() {")
             return source[i:source.index("\n}", i)+2]
-        script = extract("trace_ocr")+extract("see_build")+"""
+        script = "\nmark() { :; }"+extract("trace_ocr")+extract("see_build")+"""
 STATE="$1"; DIR="$1"; BIN=helper; DESK_OCR_TRACE="$1/trace"
 helper() { [ "$1" != ocrb ]; }
 die() { echo "$*" >&2; exit 2; }

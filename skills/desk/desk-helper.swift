@@ -27,6 +27,9 @@
 //   window                   frontmost app's front window: "x,y,w,h<TAB>app · title"
 //   grid IN OUT OX OY POINTW STEP SHRINK  screen-coordinate ruler drawn on a screenshot
 //   hit X Y                  whether a click there could do anything: pressable|inert|unknown<TAB>role
+//   settle OUT X,Y,W,H       captures until the screen rests; the last capture stays in OUT. Prints
+//                            "ms since $STATE/acted<TAB>still|moving|changing<TAB>x,y,w,h that still moves
+//                            <TAB>ms at which only that place moved<TAB>1 if waiting on showed something else"
 //   wins                     front app, its window count and front window (changes when a click opens one)
 
 import AppKit
@@ -1584,6 +1587,83 @@ func guardedPress(_ p: CGPoint, _ mode: String, _ delay: Double, _ label: String
     if let end = end { drag(p, end) } else { click(p, mode: mode) }
 }
 
+// MARK: settle
+
+let settleTile = 32
+// Tiles (row * columns + column) in which two captures differ at all: the first frames of
+// a slow fade are within the click tolerance and must not pass for rest.
+func changedTiles(_ a: Data, _ b: Data, width: Int, height: Int) -> Set<Int> {
+    let columns = (width + settleTile - 1) / settleTile
+    var tiles = Set<Int>()
+    a.withUnsafeBytes { (left: UnsafeRawBufferPointer) in
+        b.withUnsafeBytes { (right: UnsafeRawBufferPointer) in
+            for y in 0..<height {
+                let row = y * width * 4
+                if memcmp(left.baseAddress! + row, right.baseAddress! + row, width * 4) == 0 { continue }
+                for column in 0..<columns {
+                    let tile = (y / settleTile) * columns + column
+                    if tiles.contains(tile) { continue }
+                    let start = row + column * settleTile * 4
+                    let end = min(start + settleTile * 4, row + width * 4)
+                    if memcmp(left.baseAddress! + start, right.baseAddress! + start, end - start) != 0 { tiles.insert(tile) }
+                }
+            }
+        }
+    }
+    return tiles
+}
+// A spinner, video or banner never rests: the same limited place keeps changing. A spinner may well be
+// followed by the real result, so the wait is NOT cut short; it is only recorded what ending it here
+// would have missed. Shorten it only when those records show that nothing is lost.
+func onlyKeepsMoving(_ changes: [Set<Int>], total: Int, elapsed: Double) -> Set<Int>? {
+    guard elapsed >= 1.5, changes.count >= 4 else { return nil }
+    let recent = Array(changes.suffix(4))
+    let earlier = recent[0].union(recent[1]), later = recent[2].union(recent[3])
+    let place = earlier.union(later)
+    guard place.count * 100 <= total * 35, earlier.intersection(later).count * 2 >= place.count else { return nil }
+    return place
+}
+func settle(_ out: String, _ box: [Int]) {
+    let started = Date()
+    let acted = (try? FileManager.default.attributesOfItem(atPath: statePath("acted")))?[.modificationDate] as? Date
+    var previous: (bytes: Data, width: Int, height: Int)?
+    var changes: [Set<Int>] = []
+    var taken = started, state = "changing", place = Set<Int>()
+    var early: Int?, missed = false
+    while true {
+        if FileManager.default.fileExists(atPath: statePath("stopped")) { exit(3) }
+        taken = Date()
+        clickCapture(out, box)
+        guard let now = clickPixels(out) else { die("캡처를 읽지 못함") }
+        if let before = previous, before.width == now.width, before.height == now.height {
+            let changed = changedTiles(before.bytes, now.bytes, width: now.width, height: now.height)
+            if changed.isEmpty { state = "still"; missed = early != nil; break }
+            changes.append(changed)
+            let columns = (now.width + settleTile - 1) / settleTile, rows = (now.height + settleTile - 1) / settleTile
+            if early == nil {
+                if let moving = onlyKeepsMoving(changes, total: columns * rows, elapsed: Date().timeIntervalSince(started)) {
+                    place = moving; early = Int(Date().timeIntervalSince(started) * 1000)
+                }
+            } else if !changed.isSubset(of: place) { missed = true }
+        } else { changes = []; missed = early != nil }
+        previous = now
+        if Date().timeIntervalSince(started) >= 4 { break }
+        usleep(120_000)
+    }
+    if state != "still", early != nil, !missed { state = "moving" } else { place = [] }
+    var region = ""
+    if let size = previous, !place.isEmpty {
+        let columns = (size.width + settleTile - 1) / settleTile
+        let scale = Double(size.width) / Double(box[2])
+        let xs = place.map { $0 % columns }, ys = place.map { $0 / columns }
+        func points(_ tile: Int) -> Int { Int(Double(tile * settleTile) / scale) }
+        let x = points(xs.min()!), y = points(ys.min()!)
+        let right = min(box[2], points(xs.max()! + 1)), bottom = min(box[3], points(ys.max()! + 1))
+        region = "\(box[0] + x),\(box[1] + y),\(right - x),\(bottom - y)"
+    }
+    print("\(max(0, Int(taken.timeIntervalSince(acted ?? started) * 1000)))\t\(state)\t\(region)\t\(early.map(String.init) ?? "")\t\(missed ? 1 : 0)")
+}
+
 // MARK: main
 
 var args = Array(CommandLine.arguments.dropFirst())
@@ -1652,6 +1732,10 @@ case "front":
     print(targetApp()?.localizedName ?? "")
 case "hit":
     print(hit(CGPoint(x: number(arg(0)), y: number(arg(1)))))
+case "settle":
+    let box = arg(1).split(separator: ",").compactMap { Int($0) }
+    if box.count != 4 { die("settle OUT X,Y,W,H") }
+    settle(arg(0), box)
 case "wins":
     print(windowsSignature())
 case "blockers":

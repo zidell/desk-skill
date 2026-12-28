@@ -27,7 +27,7 @@ def shell_function(name):
 class MacFlow(unittest.TestCase):
     def run_shell(self, script):
         with tempfile.TemporaryDirectory() as state:
-            functions = '\n'.join(shell_function(n) for n in ('look', 'typed', 'then_look', 'click_text', 'click_effect'))
+            functions = '\n'.join(shell_function(n) for n in ('mark', 'look', 'typed', 'then_look', 'click_text', 'click_effect'))
             return subprocess.run(['bash', '-c', 'set -eu\nSTATE="$1"\nDIR="$2"\nQUIET=0\n'+functions+'\n'+script, 'test', state, str(ROOT)], text=True, capture_output=True)
 
     def test_batch_has_no_intermediate_scan_and_one_complete_final_result(self):
@@ -48,6 +48,23 @@ then_look true
 ''')
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.splitlines(), ['delivered', 'delivered', 'settled', 'elements + image'])
+
+    def test_result_tells_input_age_and_what_still_moves(self):
+        script = shell_function('settle') + """
+touch "$STATE/user-input"
+window_region() { echo 0,0,100,100; }
+hide_focus() { echo "$STATE/token"; }
+helper_stub() { [ "$1" != settle ] || { touch "$2"; printf '%b' "$RESULT"; }; }
+BIN=helper_stub
+settle; echo "$SETTLE_NOTE"; [ -f "$STATE/settled.png" ]
+"""
+        for reply, expected in [('340\\tstill\\t\\t\\t0', '(입력 0.3초 뒤 화면)'),
+                                ('1720\\tmoving\\t10,20,32,32\\t1600\\t0', '10,20,32,32 영역은 계속 움직임'),
+                                ('4050\\tchanging\\t\\t\\t0', '입력 4.0초 뒤 화면 · 아직 바뀌는 중')]:
+            with self.subTest(reply=reply):
+                result = self.run_shell(f"RESULT='{reply}'\n" + script)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(expected, result.stdout)
 
     def test_input_failure_does_not_recognize_or_continue(self):
         result = self.run_shell('''

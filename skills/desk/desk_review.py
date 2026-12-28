@@ -117,23 +117,45 @@ def run(main, argv, events, timing=None):
     return code
 
 
+def step_times(directory):
+    """Durations from the empty NAME.start / NAME.end files the Bash driver leaves (file times, ms)."""
+    at = {p.name: p.stat().st_mtime_ns for p in Path(directory).iterdir()}
+    result = {}
+    for name in ("action", "settle", "recognize", "ocr", "accessibility", "detector", "fuse"):
+        # The parallel readers share one start.
+        begin = at.get(name + ".start", at.get("recognize.start"))
+        end = at.get(name + ".end")
+        if begin is not None and end is not None and end >= begin:
+            result[name] = round((end - begin) / 1000000)
+    # What ending the wait early would have done; the wait itself is not shortened (desk-helper settle).
+    early = Path(directory) / "settle-early"
+    if early.exists():
+        at_ms, missed = early.read_text().split()
+        result["settle_early_at"] = int(at_ms)
+        result["settle_early_missed"] = missed == "1"
+    return result
+
+
 def mac(argv):
     command = argv[1:] if argv[:1] == ["-q"] else argv
     if not command or command[0] not in COMMANDS:
         return subprocess.call(["/bin/bash", str(ROOT / "desk"), *argv], env=dict(os.environ, DESK_MAC_DRIVER="1"))
-    events = []
+    events, timing = [], {}
 
     def call(args):
         with tempfile.TemporaryDirectory() as directory:
             trace = Path(directory) / "ocr"
-            env = dict(os.environ, DESK_MAC_DRIVER="1", DESK_OCR_TRACE=str(trace))
+            marks = Path(directory) / "marks"
+            marks.mkdir()
+            env = dict(os.environ, DESK_MAC_DRIVER="1", DESK_OCR_TRACE=str(trace), DESK_TIMING=str(marks))
             result = subprocess.run(["/bin/bash", str(ROOT / "desk"), *args],
                                     env=env, capture_output=True, encoding="utf-8", errors="replace")
             sys.stdout.write(result.stdout)
             sys.stderr.write(result.stderr)
+            timing.update(step_times(marks))
             if trace.exists():
                 for line in trace.read_text().splitlines():
                     use, count = line.split()
                     events.append(dict(use=use, rows=int(count) if count.isdigit() else None))
             return result.returncode
-    return run(call, argv, events)
+    return run(call, argv, events, timing)

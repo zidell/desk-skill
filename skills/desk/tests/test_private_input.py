@@ -18,6 +18,10 @@ class PrivateInput(unittest.TestCase):
         source = (ROOT / 'desk').read_text()
         dispatch = source[source.index('    type)\n'):source.index('    front) window_title')]
         definitions = '\n'.join(function(source, n) for n in ('typed_private', 'then_look'))
+        definitions += '\nmark() { :; }\n'
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        state = directory.name
         script = '''set -u
 die() { echo "$*" >&2; exit 2; }
 helper() { echo Fixture; }
@@ -41,7 +45,7 @@ set -- --private-ascii-stdin
         result = subprocess.run(
             ['bash', '-c', script + definitions + '\ncase "$cmd" in\n' + dispatch + '\nesac'],
             input=value, text=True, capture_output=True,
-            env={'PATH': '/usr/bin:/bin', 'EXPECTED': value, 'GUARD_RESULT': str(guard),
+            env={'PATH': '/usr/bin:/bin', 'STATE': state, 'EXPECTED': value, 'GUARD_RESULT': str(guard),
                  'FOCUS_RESULT': str(focus), 'DELIVERY_RESULT': str(delivery)},
         )
         if value:
