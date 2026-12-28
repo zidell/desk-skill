@@ -42,6 +42,9 @@ def module(name, filename):
 
 
 CLICK=module("desk_click", "desk-click.py")
+NAVIGATE=module("desk_navigate","desk_navigate.py")
+# One StaleClick type: the session and the shared route must catch each other's refusals.
+NAVIGATE.CLICK=CLICK
 FUSION=module("desk_fusion", "desk-see.py")
 OCR_EVENTS=[]
 
@@ -709,7 +712,7 @@ class Session:
 
     @staticmethod
     def binding_at(bindings,x,y):
-        return min((b for b in bindings if b["enabled"] and b["role"]!="Text" and CLICK.contains(b["box"],x,y)),key=lambda b:CLICK.area(b["box"]),default=None)
+        return NAVIGATE.binding_at(bindings,x,y)
 
     def click(self,x,y,mode="left",requested=None,verify=None):
         self.idle()
@@ -729,8 +732,9 @@ class Session:
         self.popup_pending=mode=="right"
         try:
             # Let the page transition paint before sampling the final result.
+            acted=time.monotonic()
             if not self.quiet:self.pump(.5)
-            result=self.after(window,settle=0)
+            result=self.after(window,settle=0,acted=acted)
         finally:self.popup_pending=False
         if mode!="right" and not self.expected.get("popups"):
             self.marks.clicked(x,y,self.backend.region);self.place_marks()
@@ -748,14 +752,19 @@ class Session:
         start-up used to hide that. A page that never rests keeps its last frame.
         """
         deadline=time.monotonic()+limit
+        self.changing=True
         while time.monotonic()<deadline:
             prior=self.captured_view
             frame=self.result_frame(frame[2],check)
             if (prior and self.captured_view and prior[:2]==self.captured_view[:2]
-                    and CLICK.matching_pixels(prior[2],self.captured_view[2])):break
+                    and CLICK.matching_pixels(prior[2],self.captured_view[2])):
+                self.changing=False
+                break
         return frame
 
-    def after(self,window,refresh_focus=True,settle=.3):
+    def after(self,window,refresh_focus=True,settle=.3,acted=None):
+        acted=time.monotonic() if acted is None else acted
+        self.changing=False
         CLICK.invalidate(STATE);self.observation=None
         streaming=getattr(self.backend,"stream",False) is True
         if streaming and not self.quiet:self.pump(settle)
@@ -775,7 +784,8 @@ class Session:
             return fresh
         frame=self.result_frame(current,checked_window)
         if streaming:frame=self.settled(frame,checked_window)
-        return self.observe(frame=frame)
+        age=CLICK.input_age(time.monotonic()-acted,self.changing)
+        return self.observe(frame=frame)+"\n"+age
 
     def key(self,combo,window=None,repeat=1):
         self.idle()
@@ -845,51 +855,22 @@ class Session:
         if self.quiet:return "키 유지 검사 완료"
         return self.observe(frame=self.result_frame(current,checked_window))
 
+    # The rules live in desk_navigate.py for all three OSes. These keep this session's error type.
     @staticmethod
     def navigation_plan(args):
-        try:
-            plan=json.loads(args[0]) if len(args)==1 else None
-        except ValueError:
-            plan=None
-        if not isinstance(plan,dict) or set(plan)-{"steps","stopOn"}:
-            raise DeskError(2,"navigate에는 steps와 선택 항목 stopOn을 지정하세요")
-        steps=plan.get("steps")
-        stops=plan.get("stopOn",[])
-        def label(v):
-            return isinstance(v,str) and 0<len(v)<=160 and v==v.strip() and v.isprintable() and "*" not in v
-        if not isinstance(stops,list) or len(stops)>20 or not all(map(label,stops)):
-            raise DeskError(2,"stopOn은 중단할 컨트롤 이름 목록입니다")
-        if not isinstance(steps,list) or not 1<=len(steps)<=8:
-            raise DeskError(2,"화면 이동은 1~8단계로 지정하세요")
-        for step in steps:
-            if (not isinstance(step,dict) or set(step)!={"click","expect"}
-                    or not all(map(label,step.values())) or step["click"]==step["expect"]
-                    or any(v in stops for v in step.values())):
-                raise DeskError(2,"각 단계에 클릭할 이름과 새로 나타날 이름을 다르게 지정하세요")
-        return steps,set(stops)
+        try:return NAVIGATE.plan(args)
+        except NAVIGATE.Refused as error:raise DeskError(error.code,str(error)) from error
+
+    def navigation_view(self,window,controls):
+        return NAVIGATE.View(controls,bool(window.get("popups") or self.dialogs),self.access_incomplete)
 
     def navigation_check(self,window,controls,stops,waiting=False):
-        if window.get("popups") or self.dialogs:
-            raise DeskError(6,"팝업 또는 대화상자가 나타났습니다")
-        if any(b["name"] in stops for b in controls):
-            raise DeskError(6,"지정한 중단 항목이 나타났습니다")
-        if self.access_incomplete and not waiting:
-            raise DeskError(6,"접근성 컨트롤 목록이 불완전합니다")
+        try:NAVIGATE.check(self.navigation_view(window,controls),stops,waiting)
+        except NAVIGATE.Refused as error:raise DeskError(error.code,str(error)) from error
 
     def navigation_target(self,controls,step,previous):
-        if previous and sum(b["name"]==previous for b in controls)!=1:
-            raise DeskError(6,"직전 단계의 화면 표시가 바뀌었습니다")
-        if any(b["name"]==step["expect"] for b in controls):
-            raise DeskError(6,"다음 화면의 표시가 이미 있어 전환을 구분할 수 없습니다")
-        matches=[b for b in controls if b["name"]==step["click"]]
-        if len(matches)!=1:raise DeskError(6,"클릭 대상이 없거나 여러 개입니다")
-        b=matches[0]
-        if not b["enabled"] or b["role"] not in ("AXButton","AXLink","AXTab","AXCell","AXRow"):
-            raise DeskError(6,"활성화된 탐색 컨트롤이 아닙니다")
-        x,y,w,h=b["box"]
-        if not CLICK.same_binding(b,self.binding_at(controls,x+w/2,y+h/2)):
-            raise DeskError(6,"클릭 지점에서 다른 컨트롤이 겹칩니다")
-        return b
+        try:return NAVIGATE.target(controls,step,previous)
+        except NAVIGATE.Refused as error:raise DeskError(error.code,str(error)) from error
 
     @staticmethod
     def link_signature(path,bounds):
@@ -983,62 +964,13 @@ class Session:
         initial=self.current(self.observation["window"])
         if any(abs(a-b)>1 for a,b in zip(self.observation["region"],self.front_region(initial))):
             raise DeskError(6,"활성 창 전체의 관측이 필요합니다")
-        previous=None
+        route=NavigationRoute(self,initial)
         completed=0
         try:
-            for index,step in enumerate(steps,1):
-                self.show_message(f"화면 이동 {index}/{len(steps)}")
-                window=self.current(initial)
-                controls=self.observation["bindings"]
-                self.navigation_check(window,controls,stops)
-                target=self.navigation_target(controls,step,previous)
-                x,y,w,h=target["box"]
-                def verify(live):
-                    self.navigation_check(window,live,stops)
-                    if not CLICK.same_binding(target,self.navigation_target(live,step,previous)):
-                        raise DeskError(6,"계획한 이동 대상이 바뀌었습니다")
-                self.quiet=True
-                self.click(x+w/2,y+h/2,requested=target["box"],verify=verify)
-                self.quiet=False
-                deadline=time.monotonic()+3
-                while True:
-                    window=self.current(initial)
-                    controls=self.input_controls(window)
-                    self.navigation_check(window,controls,stops,waiting=True)
-                    count=sum(b["name"]==step["expect"] for b in controls)
-                    if count>1:raise DeskError(6,"예상한 화면 표시가 여러 개입니다")
-                    if count==1 and not self.access_incomplete:break
-                    if time.monotonic()>=deadline:raise DeskError(6,"예상한 화면 표시를 찾지 못했습니다")
-                    self.pump(.04)
-                frame=self.result_frame(window,lambda:self.current(initial))
-                # A control may be exposed before its transition finishes painting.
-                if getattr(self.backend,"stream",False):
-                    while time.monotonic()<deadline:
-                        prior=self.captured_view
-                        frame=self.result_frame(frame[2],lambda:self.current(initial))
-                        if (prior and self.captured_view and prior[:2]==self.captured_view[:2]
-                                and CLICK.matching_pixels(prior[2],self.captured_view[2])):break
-                    else:raise DeskError(6,"전환 애니메이션이 끝나지 않았습니다")
-                path,bounds,window=frame
-                if index==len(steps):
-                    output=self.observe(frame=frame)
-                    controls=self.observation["bindings"]
-                else:
-                    controls=self.input_controls(window)
-                    self.current(initial)
-                self.navigation_check(window,controls,stops)
-                previous=step["expect"]
-                if sum(b["name"]==previous for b in controls)!=1:
-                    raise DeskError(6,"캡처 중 예상한 화면 표시가 바뀌었습니다")
-                if index<len(steps):
-                    CLICK.observe(STATE,path,bounds,self.keywindow(window),bindings=controls,epoch=str(window["epoch"]))
-                    self.observation={"window":window,"image":str(path),"region":bounds,"elements":[],"bindings":controls}
-                    self.baseline=self.captured_view
-                completed=index
-            return f"화면 이동 {completed}단계 확인 완료\n"+output
-        except (DeskError,CLICK.StaleClick) as error:
-            if isinstance(error,DeskError) and error.code==3:raise
-            raise DeskError(6,f"{completed}/{len(steps)}단계 확인 완료. 진행 중인 클릭은 이미 실행됐을 수 있습니다. {error}") from error
+            completed=NAVIGATE.run(steps,stops,route,(DeskError,CLICK.StaleClick))
+            return f"화면 이동 {completed}단계 확인 완료\n"+route.output
+        except NAVIGATE.Refused as error:
+            raise DeskError(error.code,str(error)) from error
         finally:
             self.quiet=False
             if completed!=len(steps):
@@ -1474,6 +1406,58 @@ class Session:
         self.accessibility_worker.close()
         if self.backend:self.backend.close();self.backend=None
         self.listener.close();socket_path().unlink(missing_ok=True);self.panel.hide();self.marks.hide()
+
+
+class NavigationRoute:
+    """desk_navigate adapter over the running Linux session."""
+    def __init__(self,session,initial):
+        self.session,self.initial=session,initial
+
+    def progress(self,index,total):self.session.show_message(f"화면 이동 {index}/{total}")
+
+    def view(self,controls):return self.session.navigation_view(self.window,controls)
+
+    def observed(self):
+        self.window=self.session.current(self.initial)
+        return self.view(self.session.observation["bindings"])
+
+    def press(self,control,verify):
+        s=self.session
+        x,y,w,h=control["box"]
+        s.quiet=True
+        s.click(x+w/2,y+h/2,requested=control["box"],verify=lambda live:verify(self.view(live)))
+        s.quiet=False
+
+    def look(self):
+        self.window=self.session.current(self.initial)
+        return self.view(self.session.input_controls(self.window))
+
+    def pause(self):self.session.pump(.04)
+
+    def arrive(self,deadline,last):
+        s=self.session
+        frame=s.result_frame(self.window,lambda:s.current(self.initial))
+        if getattr(s.backend,"stream",False):
+            while time.monotonic()<deadline:
+                prior=s.captured_view
+                frame=s.result_frame(frame[2],lambda:s.current(self.initial))
+                if (prior and s.captured_view and prior[:2]==s.captured_view[:2]
+                        and CLICK.matching_pixels(prior[2],s.captured_view[2])):break
+            else:raise DeskError(6,"전환 애니메이션이 끝나지 않았습니다")
+        self.path,self.bounds,self.window=frame
+        if last:
+            self.output=s.observe(frame=frame)
+            self.controls=s.observation["bindings"]
+        else:
+            self.controls=s.input_controls(self.window)
+            s.current(self.initial)
+        return self.view(self.controls)
+
+    def adopt(self):
+        s,window=self.session,self.window
+        CLICK.observe(STATE,self.path,self.bounds,s.keywindow(window),bindings=self.controls,epoch=str(window["epoch"]))
+        s.observation={"window":window,"image":str(self.path),"region":self.bounds,"elements":[],"bindings":self.controls}
+        s.baseline=s.captured_view
 
 
 HELP="""desk begin [--stream] '요청' | say '설명' | status | stop | end | doctor | update

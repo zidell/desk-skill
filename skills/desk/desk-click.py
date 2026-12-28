@@ -51,6 +51,13 @@ def matching_pixels(old, new):
         high <= PIXEL_TOLERANCE for _, high in ImageChops.difference(old, new).getextrema())
 
 
+def input_age(seconds=None, changing=False):
+    """How old the input is in the returned screen: an effect not visible yet is not a failed action."""
+    if seconds is None:  # captured right after delivery, before most pages can react
+        return "(입력 직후 화면 · 늦게 나타나는 결과는 아직 없을 수 있음)"
+    return f"(입력 {seconds:.1f}초 뒤 화면" + (" · 아직 바뀌는 중: 결과가 덜 나왔을 수 있음)" if changing else ")")
+
+
 class StaleClick(Exception):
     pass
 

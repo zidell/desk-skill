@@ -6,12 +6,20 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
 sys.pycache_prefix = str(Path.home() / '.cache/desk/test-pycache')
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def click_module():
+    spec = importlib.util.spec_from_file_location('flow_click', ROOT / 'desk-click.py')
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def shell_function(name):
@@ -120,7 +128,8 @@ class LinuxFlow(unittest.TestCase):
         self.click, self.fusion = Mock(), Mock()
         self.fusion.redact.side_effect = lambda title: title
         self.click.intersect.side_effect = lambda a,b: a
-        self.scope = {'STATE': Path(self.temp.name), 'CLICK': self.click, 'FUSION': self.fusion,
+        self.click.input_age.side_effect = click_module().input_age
+        self.scope = {'time': time, 'STATE': Path(self.temp.name), 'CLICK': self.click, 'FUSION': self.fusion,
                       'STYLE': {'scanControl': '#0000ff', 'scanText': '#ffff00', 'scanDetection': '#ff00ff'},
                       'DeskError': type('DeskError', (Exception,), {})}
         exec(compile(ast.Module(body=[session], type_ignores=[]), 'desk_linux.py', 'exec'), self.scope)
@@ -155,6 +164,17 @@ class LinuxFlow(unittest.TestCase):
         self.fusion.redact.assert_called_once_with(self.window['title'])
         self.assertIs(self.fusion.draw_marks.call_args.kwargs["rows"], self.fusion.ocr_rows.return_value)
         self.session.marks.scan.assert_called_once()
+
+    def test_result_tells_input_age(self):
+        self.assertRegex(self.session.after(self.window), r'입력 0\.\d초 뒤 화면\)$')
+        s = self.session
+        s.backend.stream = True
+        def moving(frame, check):
+            s.changing = True
+            return frame
+        s.settled, s.pump = Mock(side_effect=moving), Mock()
+        self.assertIn('아직 바뀌는 중', s.after(self.window, acted=time.monotonic()-2))
+        self.assertIn('입력 2.', s.after(self.window, acted=time.monotonic()-2))
 
     def test_navigation_during_ocr_replaces_unpublished_result(self):
         updated=dict(self.window,title="New page")
@@ -308,7 +328,10 @@ class WindowsFlow(unittest.TestCase):
         with patch.multiple(w, wait_idle=Mock(), load=Mock(return_value={'window': self.window, 'inputEpoch': 'fixture'}),
                             blocked_host=Mock(), log=Mock(), native=Mock(return_value=result), remember=Mock(),
                             image_changes=Mock(return_value=(True, True)), snapshot=Mock()):
-            w.action('key', ['return'])
+            w.CLICK.input_age.side_effect = click_module().input_age
+            with patch('builtins.print') as shown:
+                w.action('key', ['return'])
+            self.assertIn('입력 직후 화면', shown.call_args.args[0])
             w.snapshot.assert_called_once_with(frame=(w.STATE / 'post.png', result['postBox'], self.window, 'fixture'))
 
     def test_name_click_never_silently_recognizes_again(self):

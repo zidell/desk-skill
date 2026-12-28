@@ -408,6 +408,9 @@ def module(name, filename):
 
 
 CLICK = module("desk_click_evidence", "desk-click.py")
+NAVIGATE = module("desk_navigate", "desk_navigate.py")
+# One StaleClick type: this driver and the shared route must catch each other's refusals.
+NAVIGATE.CLICK = CLICK
 
 
 def detector_socket():
@@ -692,6 +695,7 @@ def action(kind, args, box=None, text=None, observed_box=None):
     if not QUIET:
         if outside_changed:
             snapshot(frame=(post, post_box, after, epoch))
+            print(CLICK.input_age())
             return
         out = STATE / "shots" / ("action-"+uuid.uuid4().hex[:8]+".png")
         ruler(post, out, post_box)
@@ -699,8 +703,107 @@ def action(kind, args, box=None, text=None, observed_box=None):
         print("→ " + after["app"] + " · " + after["title"])
         print("입력 전달: " + kind)
         print(f"{out} (영역 {boxarg(post_box)} · 눈금 숫자 = 화면 좌표)")
+        print(CLICK.input_age())
     if not changed and kind in ("click", "dclick", "rclick"):
         raise DeskError(5, "눌렀지만 화면 변화가 확인되지 않음. 반환한 결과 그림으로 확인하세요.")
+
+
+class NavigationRoute:
+    """desk_navigate adapter: UI Automation for reading, the native guarded step for clicking."""
+    def __init__(self, want):
+        self.want, self.window = signature(want["window"]), want["window"]
+        self.epoch = want.get("inputEpoch", CLICK.input_epoch(STATE))
+
+    def current(self, w):
+        check_stop()
+        if CLICK.input_epoch(STATE) != self.epoch:
+            raise DeskError(6, "사용자가 개입했습니다")
+        if signature(w) != self.want:
+            raise DeskError(6, "대상 창이 바뀌었습니다")
+        self.window = w
+
+    def progress(self, index, total):
+        log(f"화면 이동 {index}/{total}")
+
+    def observed(self):
+        seen = load("observation.json")
+        if not seen or list(seen["region"]) != list(region([], self.window)):
+            raise DeskError(6, "활성 창 전체의 관측이 필요합니다. desk see로 확인하세요")
+        return self.look()
+
+    def look(self):
+        uia = native("uia", structured=True, timeout=6)
+        self.current(uia["window"])
+        self.uia = uia
+        box = self.window["box"]
+        controls = [dict(box=intersection(r["box"], box), role=ROLE.get(r["role"], r["role"]), name=r["name"].strip(),
+                         id=r["id"], enabled="비활성" not in r["state"])
+                    for r in uia["elements"] if r["role"] != "Text" and min(intersection(r["box"], box)[2:]) > 0]
+        # Another top-level dialog changes the foreground window and is refused in current().
+        return NAVIGATE.View(NAVIGATE.distinct(controls), any(r.get("password") for r in uia["elements"]), uia["partial"])
+
+    def pause(self):
+        time.sleep(.04)
+
+    def press(self, control, verify):
+        global QUIET
+        x, y, w, h = control["box"]
+        verify(self.look())
+        quiet, QUIET = QUIET, True
+        try:
+            action("click", [int(x+w/2), int(y+h/2)], control["box"], observed_box=control["box"])
+        except DeskError as error:
+            # 5: nothing had changed 80 ms after the press. Navigation waits for the expected control instead.
+            if error.code != 5:
+                raise
+        finally:
+            QUIET = quiet
+
+    def arrive(self, deadline, last):
+        limit = time.monotonic() + 4
+        previous = None
+        while True:
+            self.image = STATE / ("navigate-a.png" if previous != STATE / "navigate-a.png" else "navigate-b.png")
+            shot = native("observe", self.image, "window", structured=True)
+            self.current(shot["window"])
+            self.box = shot["box"]
+            if previous and not image_changes(previous, self.image, self.box)[0]:
+                break
+            if time.monotonic() >= limit:
+                raise DeskError(6, "전환 애니메이션이 끝나지 않았습니다")
+            previous = self.image
+            time.sleep(.12)
+        if last:
+            snapshot(expected=(self.want, self.epoch))
+        return self.look()
+
+    def adopt(self):
+        CLICK.observe(STATE, self.image, self.box, self.window, [{"box": r["box"]} for r in self.uia["elements"]],
+                      epoch=self.epoch)
+        remember(self.window)
+
+
+def navigate(args):
+    if QUIET:
+        raise DeskError(2, "navigate는 최종 화면 확인을 생략할 수 없습니다")
+    try:
+        steps, stops = NAVIGATE.plan(args)
+    except NAVIGATE.Refused as error:
+        raise DeskError(error.code, str(error))
+    want = action_target()
+    blocked_host(want["window"])
+    route = NavigationRoute(want)
+    try:
+        done = NAVIGATE.run(steps, stops, route, (DeskError,))
+        print(f"화면 이동 {done}단계 확인 완료")
+    except NAVIGATE.Refused as error:
+        CLICK.invalidate(STATE)
+        for name in ("expect.json", "elements.json"):
+            (STATE / name).unlink(missing_ok=True)
+        if CLICK.input_epoch(STATE) == route.epoch and signature(window()) == route.want:
+            print("이동 중단 · 현재 창을 다시 확인합니다. 직전 클릭을 반복하지 마세요.")
+            snapshot(use_detector=False, expected=(route.want, route.epoch))
+        raise DeskError(error.code, str(error)) from error
 
 
 def image_changes(before, after, region_box, ignored_box=None):
@@ -904,6 +1007,7 @@ desk find '글자' [--full] | wait-for '글자' [초] [--gone] [--full]
 desk click-text '글자' [N] [--force] | click-el 번호 [--force]
 desk click X Y | dclick X Y | rclick X Y | move X Y | drag X Y X2 Y2
 desk scroll X Y up|down|left|right [횟수]
+desk navigate '{"steps":[{"click":"Topics","expect":"Index"}],"stopOn":["Login"]}' : 확인한 경로를 단계마다 대조하며 이동
 desk key ctrl+c | type [--keys] '텍스트' | wait [초]
 desk open 앱.exe|URL|파일 | open --hwnd 창번호 | windows
 desk ask --region x,y,w,h --type 글자|숫자|선택|색|창|그림 '질문'
@@ -1020,6 +1124,7 @@ def dispatch(cmd,args):
         if "비활성" in target.get("state",""):raise DeskError(1,"비활성 컨트롤")
         if target["kind"]=="글자" and "D" not in target["src"] and "--force" not in args:raise DeskError(5,"글자로만 보이는 요소. 실제 클릭 대상인지 그림으로 확인하세요.")
         x,y,ww,hh=target["box"];action("click",[int(x+ww/2),int(y+hh/2)],target["box"],observed_box=target["box"]);return
+    if cmd=="navigate":navigate(args);return
     if cmd=="sequence":
         actions=json.loads(args[0])
         if not isinstance(actions,list) or not 1<=len(actions)<=20:raise DeskError(2,"sequence는 행동 1~20개의 JSON 배열입니다.")

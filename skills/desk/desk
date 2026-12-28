@@ -333,11 +333,12 @@ guard_keys() {
 }
 
 guarded_keys() { guard_keys || return 1; focus_still || return 6; focus_note "키 ${*: -1}"; "$@"; }
-click_py() {
-    local py="$STATE/omni/bin/python"
+image_py() {  # image_py SCRIPT ARGS: a shared module that compares pictures
+    local py="$STATE/omni/bin/python" script="$1"; shift
     if [ ! -x "$py" ] || ! "$py" -I -c 'import PIL' 2>/dev/null; then py="$STATE/evidence/bin/python"; fi
-    "$py" -I "$DIR/desk-click.py" "$@"
+    "$py" -B -I "$DIR/$script" "$@"
 }
+click_py() { image_py desk-click.py "$@"; }
 ensure_click_runtime() {
     local py="$STATE/omni/bin/python"
     if [ -x "$py" ] && "$py" -I -c 'import PIL' 2>/dev/null; then return 0; fi
@@ -896,6 +897,27 @@ then_look() {
     look
 }
 
+# A known route in one command (rules: desk_navigate.py, shared by the three OSes). Each step is checked
+# locally; the destination is recognized once and returned. Never repeats a click after a refusal.
+navigate() {
+    local rc window epoch
+    if host_front; then echo "desk: 에이전트의 터미널이 앞에 있습니다. desk open으로 대상 앱을 앞으로 가져오세요" >&2; return 1; fi
+    window=$("$BIN" window); epoch=$(cat "$STATE/user-input" 2>/dev/null)
+    mark action start
+    image_py macos_navigate.py run "$STATE" "$BIN" "$1"; rc=$?
+    mark action end
+    if [ "$rc" = 0 ]; then
+        look || return $?
+        image_py macos_navigate.py final "$STATE" "$BIN" "$1"
+        return $?
+    fi
+    [ "$rc" = 6 ] || return $rc
+    if [ "$(win_key "$("$BIN" window)")" = "$(win_key "$window")" ] && [ "$(cat "$STATE/user-input" 2>/dev/null)" = "$epoch" ]; then
+        look && echo "desk: 현재 창 재확인 완료 · 직전 클릭을 반복하지 마세요" >&2
+    fi
+    return 6
+}
+
 # Finds an element by name (accessibility name, OCR text) and clicks it. Exact names first; among
 # several, a control beats plain text; still several: lists them with numbers and fails.
 
@@ -1144,6 +1166,11 @@ case "$cmd" in
     wait-for) [ $# -ge 1 ] || die "desk wait-for '글자' [초] [--gone]"; act "기다리는 중: $(short "$1")" wait_for "$@" ;;
     click-text) GUARD=1; [ $# -ge 1 ] || die "desk click-text '글자' [N]"; act "'$(short "$1")' 찾아서 누르는 중 · $(helper front)" then_look click_text "$@" ;;
     look) act "화면 보는 중" look ;;
+    navigate)
+        GUARD=1
+        [ $# = 1 ] || die "desk navigate '{\"steps\":[{\"click\":\"이름\",\"expect\":\"다음 화면의 이름\"}],\"stopOn\":[\"로그인\"]}'"
+        [ "$QUIET" = 0 ] || die "navigate는 최종 화면 확인을 생략할 수 없습니다"
+        act "화면 이동 · $(helper front)" navigate "$1" ;;
     click|dclick|rclick)
         GUARD=1
         [ $# -ge 2 ] || die "desk $cmd X Y [--force]"
@@ -1226,6 +1253,8 @@ desk click-el 번호               마지막 요소 목록(see·look·click-text
 desk open 앱이름|URL|파일        앱을 맨 앞으로 (없으면 실행), URL은 기본 브라우저
 desk click|dclick|rclick X Y    클릭 / 더블클릭 / 오른쪽 클릭 (포인트 좌표)
 desk click X Y --shift          Shift+클릭 (포인트 좌표, --force와 함께 사용 가능)
+desk navigate '{"steps":[{"click":"Topics","expect":"Index"}],"stopOn":["Login"]}'
+                                확인한 경로를 단계마다 대조하며 한 번에 이동 (1~8단계, 어긋나면 종료 코드 6)
 desk move X Y | drag X1 Y1 X2 Y2
 desk scroll X Y up|down|left|right [N|page]   N줄, page = 창 높이(좌우는 너비)의 85%만큼 한 번에
 desk key COMBO [HOLD_MS]        return, esc, tab, cmd+c, cmd+l, cmd+shift+t, down …
