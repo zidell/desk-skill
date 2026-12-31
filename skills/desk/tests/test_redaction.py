@@ -65,6 +65,20 @@ class RedactionTests(unittest.TestCase):
         for text in ("user2@example.org", "https://example.org/page?x=12", "report_2026.pdf"):
             self.assertEqual(see.redact(text), text)
 
+    def test_long_keys_show_at_most_six_at_each_end(self):
+        for size, ends in ((14, 2), (20, 5), (24, 6), (40, 6), (44, 6), (60, 6)):
+            value = ("Ab3dE6gH9k" * 6)[:size]
+            masked = value[:ends] + "*" * (size - 2 * ends) + value[-ends:]
+            for label in ("", "EXAMPLE_LICENSE_KEY=", "EXAMPLE_LICENSE_KEY: ", "APP_V2_LONG_NAME_3=", "export EXAMPLE_ID="):
+                text = label + value
+                self.assertEqual(see.redact(text), label + masked)
+                hidden = (len(label) + ends) * 10
+                self.assertEqual(see.redact_rects([([0, 0, len(text) * 10, 16], text)]),
+                                 [[hidden - 5, -2, (size - 2 * ends) * 10 + 10, 20]])
+        self.assertEqual(see.redact("Ab3dE6gH9kAb3dE6gH9k=="), "Ab3dE**********6gH9k==")
+        for text in ("app_env=production", "report IMG20261030", "https://example.org/?id=Ab3dE6gH9kAb3dE6gH9k"):
+            self.assertEqual(see.redact(text), text)
+
     def test_password_lengths_and_quotes(self):
         for size, hidden in enumerate([0, 4, 1, 2, 3, 2, 3], 3):
             self.assertEqual(see.redact("pwd=" + "a" * size).count("*"), hidden)

@@ -319,15 +319,25 @@ def _keep(s, head, tail=0):
 
 
 def _keep_long(s):
-    """For long generated keys: hide max(10, half) of the letters/digits in the middle, show the rest at both ends.
-    10 hidden random characters are already past guessing (~60 bits), and more visible head/tail tells keys apart:
-    20 → 5+10+5, 40 → 10+20+10. Short tokens keep 2+2 so most of them stays hidden."""
+    """For long generated keys: hide at least max(10, half) of the letters/digits in the middle and show at most
+    6 at each end, enough to tell keys apart: 20 → 5+10+5, 40 → 6+28+6. Short tokens keep 2+2."""
     n = sum(c.isalnum() for c in s)
     hidden = max(10, -(-n // 2))
     if n - hidden < 4:
         return _keep(s, 2, 2)
     head = (n - hidden) // 2
-    return _keep(s, head, n - hidden - head)
+    return _keep(s, min(head, 6), min(n - hidden - head, 6))
+
+
+def _keep_random(s):
+    """NAME=value read as one token: the name must not use up the visible head, or the tail shows more of the value."""
+    if not _randomish(s):
+        return s
+    named = re.fullmatch(r"([A-Za-z_][A-Za-z0-9_-]*=)([^=].*)", s)  # not base64 padding
+    if not named:
+        return _keep_long(s)
+    name, value = named.groups()
+    return (_keep_long(name) if _randomish(name) else name) + _keep_long(value)
 
 
 def _middle(s, keep):
@@ -466,7 +476,7 @@ _FORMATTERS = {
     "account": lambda m: _keep(m[0], 3, 3) if 10 <= _digits(m[0]) <= 14 else m[0],
     "passport": lambda m: _keep(m[0], 2, 2) if len(m[0]) == 9 else m[0],
     "groups": lambda m: _keep(m[0], 4, 4) if _random_groups(m[0]) else m[0],
-    "random": lambda m: _keep_long(m[0]) if _randomish(m[0]) else m[0],
+    "random": lambda m: _keep_random(m[0]),
     "lowercase": lambda m: m[0] if _is_word(m[0]) else _keep(m[0], 4, 4),
     "product": lambda m: _keep(m[0], 5, 5) if _digits(m[0]) or len(m[0].split("-")) >= 4 else m[0],
     "long": lambda m: _keep_long(m[0]) if _long_key(m[0]) else m[0],
